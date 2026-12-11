@@ -267,3 +267,58 @@ async def test_reactions_need_a_token(client: httpx.AsyncClient) -> None:
     )
 
     assert response.status_code == 401
+
+
+async def test_previews_a_draft_search_without_saving_it(
+    client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    await save_listings(
+        session_factory,
+        {"external_id": "cheap", "monthly_rent_usd": Decimal(600), "condo_fee_usd": None},
+        {"external_id": "over", "monthly_rent_usd": Decimal(950), "condo_fee_usd": None},
+    )
+    headers = authorized(uuid4())
+
+    response = await client.post("/me/search-profile/preview", json=PROFILE, headers=headers)
+    saved_profile = await client.get("/me/search-profile", headers=headers)
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["match_count"] == 1
+    assert body["monthly_costs_usd"] == [600, 950]
+    assert body["suggestions"] == [
+        {"relaxation": "raise_max_cost", "gained_count": 1, "max_monthly_cost_usd": 950}
+    ]
+    assert saved_profile.status_code == 404
+
+
+async def test_preview_leaves_out_the_listings_the_user_discarded(
+    client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    await save_listings(session_factory, {"external_id": "keep"}, {"external_id": "drop"})
+    owner = authorized(uuid4())
+    other_user = authorized(uuid4())
+    await client.put("/me/search-profile", json=PROFILE, headers=owner)
+    await client.put(
+        "/me/listings/test-source/drop/reaction", json={"reaction": "discarded"}, headers=owner
+    )
+
+    owner_preview = await client.post("/me/search-profile/preview", json=PROFILE, headers=owner)
+    other_preview = await client.post(
+        "/me/search-profile/preview", json=PROFILE, headers=other_user
+    )
+
+    assert owner_preview.json()["match_count"] == 1
+    assert other_preview.json()["match_count"] == 2
+
+
+async def test_preview_rejects_invalid_drafts_and_needs_a_token(client: httpx.AsyncClient) -> None:
+    invalid = await client.post(
+        "/me/search-profile/preview",
+        json={**PROFILE, "min_bedrooms": 3, "max_bedrooms": 1},
+        headers=authorized(uuid4()),
+    )
+    anonymous = await client.post("/me/search-profile/preview", json=PROFILE)
+
+    assert invalid.status_code == 422
+    assert anonymous.status_code == 401

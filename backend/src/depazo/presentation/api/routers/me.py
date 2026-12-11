@@ -7,6 +7,7 @@ from depazo.application.use_cases.manage_push_subscription import (
     UnsubscribeFromPush,
 )
 from depazo.application.use_cases.manage_search_profile import GetSearchProfile, SaveSearchProfile
+from depazo.application.use_cases.preview_user_search import PreviewUserSearch
 from depazo.application.use_cases.rank_user_matches import (
     ListSavedListings,
     RankUserMatches,
@@ -27,6 +28,7 @@ from depazo.presentation.api.schemas import (
     PushUnsubscriptionBody,
     ReactionBody,
     SavedListingsBody,
+    SearchPreviewBody,
     SearchProfileBody,
 )
 
@@ -60,6 +62,20 @@ async def replace_search_profile(
         user.user_id, profile
     )
     return SearchProfileBody.from_domain(saved)
+
+
+@router.post("/search-profile/preview")
+async def preview_search_profile(
+    body: SearchProfileBody, user: CurrentUser, dependencies: Dependencies
+) -> SearchPreviewBody:
+    try:
+        profile = body.to_domain()
+    except InvalidSearchProfileError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+        ) from error
+    preview = await PreviewUserSearch(dependencies.open_unit_of_work).execute(user.user_id, profile)
+    return SearchPreviewBody.from_domain(preview, profile.min_score)
 
 
 @router.get("/matches")

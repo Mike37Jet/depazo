@@ -15,6 +15,7 @@ def test_prints_the_api_description_for_client_generation() -> None:
     assert set(description["paths"]) == {
         "/health",
         "/me/search-profile",
+        "/me/search-profile/preview",
         "/me/matches",
         "/me/saved-listings",
         "/me/push-subscription",

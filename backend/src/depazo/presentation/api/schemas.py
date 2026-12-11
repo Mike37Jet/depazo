@@ -10,6 +10,7 @@ from depazo.domain.listing_reaction import ListingKey, Reaction
 from depazo.domain.neighborhoods import NeighborhoodSummary
 from depazo.domain.push_subscription import MAX_ENDPOINT_LENGTH, PushSubscription
 from depazo.domain.scoring import CriterionScore
+from depazo.domain.search_preview import Relaxation, SearchPreview, Suggestion
 from depazo.domain.search_profile import ScoreWeights, SearchProfile
 
 AsNumber = PlainSerializer(float, return_type=float, when_used="json")
@@ -229,3 +230,33 @@ class NeighborhoodsBody(StrictModel):
 
 def _as_float(value: Decimal | None) -> float | None:
     return float(value) if value is not None else None
+
+
+class SuggestionBody(StrictModel):
+    relaxation: Relaxation
+    gained_count: int
+    max_monthly_cost_usd: Annotated[Decimal, AsNumber] | None
+
+    @classmethod
+    def from_domain(cls, suggestion: Suggestion) -> "SuggestionBody":
+        return cls(
+            relaxation=suggestion.relaxation,
+            gained_count=suggestion.gained_count,
+            max_monthly_cost_usd=suggestion.max_monthly_cost_usd,
+        )
+
+
+class SearchPreviewBody(StrictModel):
+    match_count: int
+    match_scores: list[int]
+    monthly_costs_usd: list[Annotated[Decimal, AsNumber]]
+    suggestions: list[SuggestionBody]
+
+    @classmethod
+    def from_domain(cls, preview: SearchPreview, min_score: int) -> "SearchPreviewBody":
+        return cls(
+            match_count=preview.match_count(min_score),
+            match_scores=list(preview.match_scores),
+            monthly_costs_usd=list(preview.monthly_costs_usd),
+            suggestions=[SuggestionBody.from_domain(item) for item in preview.suggestions],
+        )
