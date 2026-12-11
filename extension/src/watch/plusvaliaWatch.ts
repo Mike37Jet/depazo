@@ -29,7 +29,8 @@ export interface WatchTab {
 
 export interface WatchTabs {
   find(tabId: number): Promise<WatchTab | null>;
-  findExisting(): Promise<WatchTab | null>;
+  findAll(): Promise<WatchTab[]>;
+  close(tabIds: readonly number[]): Promise<void>;
   hasWindow(): Promise<boolean>;
   open(url: string): Promise<number>;
   reload(tabId: number): Promise<void>;
@@ -107,11 +108,21 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
 
   async function usableWatchTab(state: WatchState): Promise<WatchTab | null> {
     const stored = state.tabId === null ? null : await tabs.find(state.tabId);
-    if (stored !== null && isWatchTabUrl(stored.url)) {
-      return stored;
+    const candidates = [
+      ...(stored !== null && isWatchTabUrl(stored.url) ? [stored] : []),
+      ...(await tabs.findAll()).filter((tab) => isWatchTabUrl(tab.url)),
+    ];
+    const [kept] = candidates;
+    if (kept === undefined) {
+      return null;
     }
-    const existing = await tabs.findExisting();
-    return existing !== null && isWatchTabUrl(existing.url) ? existing : null;
+    const duplicateIds = [
+      ...new Set(candidates.map((tab) => tab.id).filter((tabId) => tabId !== kept.id)),
+    ];
+    if (duplicateIds.length > 0) {
+      await tabs.close(duplicateIds);
+    }
+    return kept;
   }
 
   async function showNewestListings(tab: WatchTab): Promise<void> {

@@ -98,6 +98,34 @@ describe("watch cycle", () => {
     expect(browser.state.tabId).toBe(100);
   });
 
+  it("closes the extra watch tabs Chrome restored and keeps the stored one", async () => {
+    const browser = new FakeBrowser(watchingState());
+    browser.tabUrls.set(31, WATCH_URL);
+    browser.tabUrls.set(32, WATCH_URL);
+    browser.pinnedRentalTabIds = [31, WATCH_TAB_ID, 32];
+
+    await browser.createWatch().runCycle();
+
+    expect(browser.openedUrls).toEqual([]);
+    expect(browser.closedTabIds).toEqual([31, 32]);
+    expect(browser.reloadedTabIds).toEqual([WATCH_TAB_ID]);
+    expect(browser.state.tabId).toBe(WATCH_TAB_ID);
+  });
+
+  it("keeps one restored watch tab when the stored one is gone", async () => {
+    const browser = new FakeBrowser(watchingState());
+    browser.tabUrls.clear();
+    browser.tabUrls.set(31, WATCH_URL);
+    browser.tabUrls.set(32, WATCH_URL);
+    browser.pinnedRentalTabIds = [31, 32];
+
+    await browser.createWatch().runCycle();
+
+    expect(browser.openedUrls).toEqual([]);
+    expect(browser.closedTabIds).toEqual([32]);
+    expect(browser.state.tabId).toBe(31);
+  });
+
   it("adopts the pinned rentals tab Chrome restored instead of opening another", async () => {
     const browser = new FakeBrowser(watchingState());
     browser.tabUrls.clear();

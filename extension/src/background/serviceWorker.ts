@@ -5,7 +5,9 @@ import {
   DELIVERY_ALARM,
   deliverThroughNativeHost,
   ensureWatchCycleAlarm,
+  isRestoringSession,
   REPORT_DEADLINE_ALARM,
+  STARTUP_CYCLE_ALARM,
   WATCH_CYCLE_ALARM,
 } from "../watch/chromeWatchPorts";
 import { createPlusvaliaWatch } from "../watch/plusvaliaWatch";
@@ -31,6 +33,9 @@ function deliverInBackground(): void {
 }
 
 async function runCycleThenDeliver(): Promise<void> {
+  if (await isRestoringSession()) {
+    return;
+  }
   const outcome = await watch.runCycle();
   if (outcome !== "reload") {
     deliverInBackground();
@@ -43,7 +48,7 @@ async function prepare(): Promise<void> {
 }
 
 async function handleAlarm(name: string): Promise<void> {
-  if (name === WATCH_CYCLE_ALARM) {
+  if (name === WATCH_CYCLE_ALARM || name === STARTUP_CYCLE_ALARM) {
     await runCycleThenDeliver();
   } else if (name === REPORT_DEADLINE_ALARM) {
     await watch.enforceReportDeadline();

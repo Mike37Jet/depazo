@@ -63,6 +63,7 @@ export class FakeBrowser {
   reloadedTabIds: number[] = [];
   shownUrls: string[] = [];
   openedUrls: string[] = [];
+  closedTabIds: number[] = [];
   reportDeadlines: Date[] = [];
   deliveryAlarms: Date[] = [];
   isBadgeShown = false;
@@ -107,9 +108,15 @@ export class FakeBrowser {
       tabs: {
         find: async (tabId) =>
           this.tabUrls.has(tabId) ? { id: tabId, url: this.tabUrls.get(tabId) } : null,
-        findExisting: async () => {
-          const tabId = this.pinnedRentalTabIds.find((pinned) => this.tabUrls.has(pinned));
-          return tabId === undefined ? null : { id: tabId, url: this.tabUrls.get(tabId) };
+        findAll: async () =>
+          this.pinnedRentalTabIds
+            .filter((pinned) => this.tabUrls.has(pinned))
+            .map((pinned) => ({ id: pinned, url: this.tabUrls.get(pinned) })),
+        close: async (tabIds) => {
+          for (const tabId of tabIds) {
+            this.tabUrls.delete(tabId);
+            this.closedTabIds.push(tabId);
+          }
         },
         hasWindow: async () => this.hasWindow,
         open: async (url) => {

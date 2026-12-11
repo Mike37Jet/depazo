@@ -11,6 +11,10 @@ import { WATCH_PERIOD_MINUTES, WATCH_TAB_URL_PREFIX } from "./watchSchedule";
 export const WATCH_CYCLE_ALARM = "watchCycle";
 export const REPORT_DEADLINE_ALARM = "watchReportDeadline";
 export const DELIVERY_ALARM = "watchDelivery";
+export const STARTUP_CYCLE_ALARM = "watchStartupCycle";
+
+const SESSION_STARTED_KEY = "watchSessionStartedAt";
+const SESSION_RESTORE_GRACE_MS = 60_000;
 
 const ATTENTION_BADGE_TEXT = "!";
 const ATTENTION_BADGE_COLOR = "#d70015";
@@ -25,14 +29,18 @@ export const chromeWatchTabs: WatchTabs = {
     }
   },
 
-  async findExisting(): Promise<WatchTab | null> {
-    const tabs = await chrome.tabs.query({ pinned: true, url: `${WATCH_TAB_URL_PREFIX}*` });
-    for (const tab of tabs) {
-      if (tab.id !== undefined) {
-        return { id: tab.id, url: tab.url };
-      }
-    }
-    return null;
+  async findAll(): Promise<WatchTab[]> {
+    const pinnedTabs = await chrome.tabs.query({ pinned: true });
+    return pinnedTabs.flatMap((tab) => {
+      const url = tab.url || tab.pendingUrl;
+      return tab.id !== undefined && url?.startsWith(WATCH_TAB_URL_PREFIX)
+        ? [{ id: tab.id, url }]
+        : [];
+    });
+  },
+
+  async close(tabIds: readonly number[]): Promise<void> {
+    await chrome.tabs.remove([...tabIds]);
   },
 
   async hasWindow(): Promise<boolean> {
@@ -108,4 +116,19 @@ export function deliverThroughNativeHost(capture: CaptureExport): Promise<Delive
     },
     capture,
   );
+}
+
+export async function isRestoringSession(): Promise<boolean> {
+  const stored = await chrome.storage.session.get(SESSION_STARTED_KEY);
+  const recorded = stored[SESSION_STARTED_KEY];
+  const startedAt = typeof recorded === "number" ? recorded : Date.now();
+  if (typeof recorded !== "number") {
+    await chrome.storage.session.set({ [SESSION_STARTED_KEY]: startedAt });
+  }
+  const restoredAt = startedAt + SESSION_RESTORE_GRACE_MS;
+  if (Date.now() >= restoredAt) {
+    return false;
+  }
+  await chrome.alarms.create(STARTUP_CYCLE_ALARM, { when: restoredAt });
+  return true;
 }
