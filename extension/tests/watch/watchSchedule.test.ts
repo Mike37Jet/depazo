@@ -28,6 +28,12 @@ describe("isWatchTabUrl", () => {
     expect(isWatchTabUrl(WATCH_URL)).toBe(true);
   });
 
+  it("accepts a listing page the watch tab is verifying", () => {
+    expect(
+      isWatchTabUrl("https://www.plusvalia.com/propiedades/clasificado/depa-en-renta-101.html"),
+    ).toBe(true);
+  });
+
   it.each([
     undefined,
     "https://www.plusvalia.com/venta/departamentos",

@@ -9,6 +9,7 @@ await build({
   entryPoints: {
     "background/serviceWorker": "src/background/serviceWorker.ts",
     "content/plusvalia": "src/content/plusvalia.ts",
+    "content/plusvaliaListing": "src/content/plusvaliaListing.ts",
     "content/marketplace": "src/content/marketplace.ts",
     "popup/popup": "src/popup/popup.ts",
   },

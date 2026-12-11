@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildListingStatusReport,
   buildPageReport,
   buildWatchCommandMessage,
   classifyMessage,
@@ -171,5 +172,31 @@ describe("classifyMessage", () => {
     const message = { type: "watchCommand", command: "reloadNow" };
 
     expect(classifyMessage(message, popupSender(), EXTENSION_ID)).toEqual({ kind: "rejected" });
+  });
+
+  it("accepts a listing status sent from a Plusvalía listing page", () => {
+    const report = buildListingStatusReport({ externalId: "101", status: "offline" });
+
+    const classified = classifyMessage(report, contentScriptSender(), EXTENSION_ID);
+
+    expect(classified).toEqual({ kind: "listingStatusReport", report, tabId: 7 });
+  });
+
+  it("rejects a listing status sent from another site", () => {
+    const report = buildListingStatusReport({ externalId: "101", status: "offline" });
+    const sender = contentScriptSender({
+      url: "https://evil.test/",
+      tab: { id: 7, url: "https://evil.test/" },
+    });
+
+    expect(classifyMessage(report, sender, EXTENSION_ID)).toEqual({ kind: "rejected" });
+  });
+
+  it("rejects a listing status the content script never sends", () => {
+    const message = { ...buildListingStatusReport({ externalId: "101", status: "offline" }) };
+
+    expect(
+      classifyMessage({ ...message, status: "sold" }, contentScriptSender(), EXTENSION_ID),
+    ).toEqual({ kind: "rejected" });
   });
 });

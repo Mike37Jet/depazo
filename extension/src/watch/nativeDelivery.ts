@@ -1,5 +1,6 @@
 import * as z from "zod/mini";
 import type { CaptureExport } from "../capture/capturedListing";
+import type { VerificationRequest } from "./listingVerification";
 
 export const NATIVE_HOST_NAME = "com.depazo.capture";
 export const DELIVERY_TIMEOUT_MILLISECONDS = 4 * 60 * 1000;
@@ -29,8 +30,15 @@ export const deliveryOutcomeSchema = z.discriminatedUnion("kind", [
 
 export type DeliveryOutcome = z.infer<typeof deliveryOutcomeSchema>;
 
+export type NativeHostRequest = CaptureExport | VerificationRequest;
+
+export type NativeExchange =
+  | { kind: "replied"; reply: unknown }
+  | { kind: "disconnected" }
+  | { kind: "timedOut" };
+
 export interface NativeHostPort {
-  send(message: CaptureExport): void;
+  send(message: NativeHostRequest): void;
   close(): void;
   onReply(listener: (reply: unknown) => void): void;
   onClosed(listener: () => void): void;
@@ -57,10 +65,18 @@ export function deliveryOutcomeFrom(reply: unknown): DeliveryOutcome {
   };
 }
 
-export function exchangeWithNativeHost(
+export async function exchangeWithNativeHost(
   connection: NativeHostConnection,
   capture: CaptureExport,
 ): Promise<DeliveryOutcome> {
+  const exchange = await exchangeNativeMessage(connection, capture);
+  return exchange.kind === "replied" ? deliveryOutcomeFrom(exchange.reply) : exchange;
+}
+
+export function exchangeNativeMessage(
+  connection: NativeHostConnection,
+  message: NativeHostRequest,
+): Promise<NativeExchange> {
   return new Promise((resolve) => {
     const port = connection.connect();
     let isSettled = false;
@@ -69,20 +85,20 @@ export function exchangeWithNativeHost(
       port.close();
     }, DELIVERY_TIMEOUT_MILLISECONDS);
 
-    function settle(outcome: DeliveryOutcome): void {
+    function settle(exchange: NativeExchange): void {
       if (isSettled) {
         return;
       }
       isSettled = true;
       cancelTimeout();
-      resolve(outcome);
+      resolve(exchange);
     }
 
     port.onReply((reply) => {
-      settle(deliveryOutcomeFrom(reply));
+      settle({ kind: "replied", reply });
       port.close();
     });
     port.onClosed(() => settle({ kind: "disconnected" }));
-    port.send(capture);
+    port.send(message);
   });
 }

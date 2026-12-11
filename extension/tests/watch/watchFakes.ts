@@ -1,4 +1,9 @@
 import type { CapturedListing, CaptureExport } from "../../src/capture/capturedListing";
+import type {
+  VerificationOutcome,
+  VerificationRequest,
+  VerificationTarget,
+} from "../../src/watch/listingVerification";
 import type { DeliveryOutcome } from "../../src/watch/nativeDelivery";
 import { createPlusvaliaWatch, type PlusvaliaWatch } from "../../src/watch/plusvaliaWatch";
 import { buildPageReport, type PageReport } from "../../src/watch/watchMessages";
@@ -45,6 +50,18 @@ export function watchingState(overrides: Partial<WatchState> = {}): WatchState {
   return aWatchState({ isEnabled: true, tabId: WATCH_TAB_ID, ...overrides });
 }
 
+export function aVerificationTarget(externalId: string): VerificationTarget {
+  return {
+    externalId,
+    url: `https://www.plusvalia.com/propiedades/clasificado/depa-en-renta-${externalId}.html`,
+  };
+}
+
+export interface PendingVerification {
+  request: VerificationRequest;
+  reply(outcome: VerificationOutcome): void;
+}
+
 export interface PendingDelivery {
   capture: CaptureExport;
   reply(outcome: DeliveryOutcome): void;
@@ -68,6 +85,7 @@ export class FakeBrowser {
   deliveryAlarms: Date[] = [];
   isBadgeShown = false;
   deliveries: PendingDelivery[] = [];
+  verifications: PendingVerification[] = [];
 
   constructor(state: WatchState) {
     this.state = state;
@@ -154,6 +172,10 @@ export class FakeBrowser {
         new Promise((resolve) => {
           this.deliveries.push({ capture, reply: resolve });
         }),
+      verifyListings: (request) =>
+        new Promise((resolve) => {
+          this.verifications.push({ request, reply: resolve });
+        }),
     });
   }
 }
@@ -179,4 +201,16 @@ export async function deliverWithReply(
   await settled();
   browser.deliveries[sentBefore]?.reply(outcome);
   await delivering;
+}
+
+export async function verifyWithReply(
+  browser: FakeBrowser,
+  watch: PlusvaliaWatch,
+  outcome: VerificationOutcome,
+): Promise<void> {
+  const sentBefore = browser.verifications.length;
+  const verifying = watch.verifyListings();
+  await settled();
+  browser.verifications[sentBefore]?.reply(outcome);
+  await verifying;
 }

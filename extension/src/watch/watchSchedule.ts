@@ -2,7 +2,10 @@ import { needsAttention, type WatchState } from "./watchState";
 
 export const WATCH_URL =
   "https://www.plusvalia.com/alquiler/departamentos/pichincha/quito?sort=more_recent";
-export const WATCH_TAB_URL_PREFIX = "https://www.plusvalia.com/alquiler/";
+export const WATCH_TAB_URL_PREFIXES = [
+  "https://www.plusvalia.com/alquiler/",
+  "https://www.plusvalia.com/propiedades/",
+] as const;
 export const WATCH_PERIOD_MINUTES = 20;
 export const ACTIVE_FROM_HOUR = 7;
 export const ACTIVE_UNTIL_HOUR = 22;
@@ -25,7 +28,7 @@ export function isWithinActiveHours(now: Date): boolean {
 }
 
 export function isWatchTabUrl(url: string | undefined): boolean {
-  return url?.startsWith(WATCH_TAB_URL_PREFIX) ?? false;
+  return WATCH_TAB_URL_PREFIXES.some((prefix) => url?.startsWith(prefix) ?? false);
 }
 
 export function catchUpPageUrl(page: number): string {

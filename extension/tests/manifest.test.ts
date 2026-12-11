@@ -10,6 +10,9 @@ const manifestSchema = z.object({
   host_permissions: z.array(z.string()),
   background: z.strictObject({ service_worker: z.string() }),
   content_security_policy: z.strictObject({ extension_pages: z.string() }),
+  content_scripts: z.array(
+    z.object({ matches: z.array(z.string()), js: z.array(z.string()), run_at: z.string() }),
+  ),
 });
 
 const manifest = manifestSchema.parse(
@@ -45,5 +48,16 @@ describe("extension manifest", () => {
 
     expect(manifest.background.service_worker).toBe("background/serviceWorker.js");
     expect(buildScript).toContain('"background/serviceWorker": "src/background/serviceWorker.ts"');
+  });
+
+  it("reads Plusvalía listing pages with a content script the build produces", () => {
+    const buildScript = readFileSync(join(import.meta.dirname, "../build.mjs"), "utf8");
+
+    expect(manifest.content_scripts).toContainEqual({
+      matches: ["https://www.plusvalia.com/propiedades/*"],
+      js: ["content/plusvaliaListing.js"],
+      run_at: "document_idle",
+    });
+    expect(buildScript).toContain('"content/plusvaliaListing": "src/content/plusvaliaListing.ts"');
   });
 });

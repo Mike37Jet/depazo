@@ -1,8 +1,14 @@
 import * as z from "zod/mini";
 import { type CapturedListing, capturedListingSchema } from "../capture/capturedListing";
 import { PLUSVALIA_ORIGIN } from "../sources/plusvalia/parsePlusvaliaPage";
+import {
+  LISTING_STATUSES,
+  type PlusvaliaListingReading,
+} from "../sources/plusvalia/readPlusvaliaListingPage";
+import { listingExternalIdSchema } from "./listingVerification";
 
 export const PAGE_REPORT_TYPE = "pageReport";
+export const LISTING_STATUS_REPORT_TYPE = "listingStatusReport";
 export const WATCH_COMMAND_TYPE = "watchCommand";
 export const MAX_REPORTED_LISTINGS = 200;
 export const WATCH_COMMANDS = ["enable", "disable", "resume"] as const;
@@ -28,6 +34,15 @@ export const pageReportSchema = z.strictObject({
 
 export type PageReport = z.infer<typeof pageReportSchema>;
 
+export const listingStatusReportSchema = z.strictObject({
+  type: z.literal(LISTING_STATUS_REPORT_TYPE),
+  source: z.literal("plusvalia"),
+  externalId: listingExternalIdSchema,
+  status: z.enum(LISTING_STATUSES),
+});
+
+export type ListingStatusReport = z.infer<typeof listingStatusReportSchema>;
+
 export const watchCommandMessageSchema = z.strictObject({
   type: z.literal(WATCH_COMMAND_TYPE),
   command: z.enum(WATCH_COMMANDS),
@@ -46,6 +61,7 @@ export interface MessageOrigin {
 
 export type ClassifiedMessage =
   | { kind: "pageReport"; report: PageReport; tabId: number; documentId: string | null }
+  | { kind: "listingStatusReport"; report: ListingStatusReport; tabId: number }
   | { kind: "watchCommand"; command: WatchCommand }
   | { kind: "rejected" };
 
@@ -60,6 +76,15 @@ export function buildPageReport(
     source: "plusvalia",
     cardCount: Math.min(cardCount, MAX_REPORTED_CARDS),
     listings: listings.slice(0, MAX_REPORTED_LISTINGS),
+  };
+}
+
+export function buildListingStatusReport(reading: PlusvaliaListingReading): ListingStatusReport {
+  return {
+    type: LISTING_STATUS_REPORT_TYPE,
+    source: "plusvalia",
+    externalId: reading.externalId,
+    status: reading.status,
   };
 }
 
@@ -104,15 +129,21 @@ export function classifyMessage(
       ? { kind: "watchCommand", command: command.data.command }
       : REJECTED;
   }
-  const report = pageReportSchema.safeParse(message);
   const tabId = plusvaliaTabIdOf(sender);
-  if (!report.success || tabId === null) {
+  if (tabId === null) {
     return REJECTED;
   }
-  return {
-    kind: "pageReport",
-    report: report.data,
-    tabId,
-    documentId: sender.documentId ?? null,
-  };
+  const report = pageReportSchema.safeParse(message);
+  if (report.success) {
+    return {
+      kind: "pageReport",
+      report: report.data,
+      tabId,
+      documentId: sender.documentId ?? null,
+    };
+  }
+  const listingStatus = listingStatusReportSchema.safeParse(message);
+  return listingStatus.success
+    ? { kind: "listingStatusReport", report: listingStatus.data, tabId }
+    : REJECTED;
 }

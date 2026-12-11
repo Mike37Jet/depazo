@@ -7,15 +7,24 @@ import {
   rememberDelivered,
   withoutDelivered,
 } from "./deliveredCaptures";
+import {
+  buildVerificationRequest,
+  MAX_KEPT_RESULTS,
+  VERIFICATIONS_PER_CYCLE,
+  type VerificationOutcome,
+  type VerificationRequest,
+  withoutSentResults,
+} from "./listingVerification";
 import type { DeliveryOutcome } from "./nativeDelivery";
 import { createSerialQueue } from "./serialQueue";
-import type { PageReport } from "./watchMessages";
+import type { ListingStatusReport, PageReport } from "./watchMessages";
 import {
   catchUpPageUrl,
   decideWatchCycle,
   hasCatchUpPagesLeft,
   isReportOverdue,
   isWatchTabUrl,
+  isWithinActiveHours,
   reportDeadline,
   WATCH_URL,
   type WatchCycleDecision,
@@ -64,6 +73,7 @@ export interface WatchPorts {
   alarms: WatchAlarms;
   badge: AttentionBadge;
   deliverCapture(capture: CaptureExport): Promise<DeliveryOutcome>;
+  verifyListings(request: VerificationRequest): Promise<VerificationOutcome>;
 }
 
 export type WatchCycleOutcome = WatchCycleDecision | "noWindow" | "offline";
@@ -72,11 +82,18 @@ export interface PlusvaliaWatch {
   runCycle(): Promise<WatchCycleOutcome>;
   enforceReportDeadline(): Promise<void>;
   acceptPageReport(report: PageReport, tabId: number, documentId?: string | null): Promise<boolean>;
+  acceptListingStatus(report: ListingStatusReport, tabId: number): Promise<boolean>;
   deliverPending(): Promise<void>;
+  verifyListings(): Promise<void>;
   setEnabled(isEnabled: boolean): Promise<void>;
   resume(): Promise<void>;
   syncBadge(): Promise<void>;
 }
+
+const WITHOUT_VERIFICATION_IN_PROGRESS = {
+  verifyingExternalId: null,
+  verificationQueue: [],
+} satisfies Partial<WatchState>;
 
 function earliestNextDelivery(state: WatchState): Date | null {
   return state.lastDeliveryAttemptAt === null
@@ -90,6 +107,7 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
   const { store, tabs, alarms, badge } = ports;
   const inOrder = createSerialQueue();
   let isDeliveryInFlight = false;
+  let isVerificationInFlight = false;
 
   async function showBadgeFor(state: WatchState): Promise<void> {
     await (state.isEnabled && needsAttention(state) ? badge.show() : badge.clear());
@@ -98,6 +116,7 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
   async function stopUntilResumed(state: WatchState): Promise<void> {
     const stopped: WatchState = {
       ...state,
+      ...WITHOUT_VERIFICATION_IN_PROGRESS,
       attentionReason: "noReport",
       awaitingReportSince: null,
       isAwaitingCatchUpPage: false,
@@ -146,6 +165,7 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
     await store.storeState({
       ...state,
       tabId,
+      ...WITHOUT_VERIFICATION_IN_PROGRESS,
       awaitingReportSince,
       isAwaitingCatchUpPage: false,
       lastReloadAt: awaitingReportSince,
@@ -155,6 +175,79 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
       await showNewestListings(existingTab);
     }
     return true;
+  }
+
+  async function showNextListingToVerify(state: WatchState, tabId: number): Promise<void> {
+    const [target, ...rest] = state.verificationQueue;
+    if (target === undefined) {
+      await store.storeState({ ...state, ...WITHOUT_VERIFICATION_IN_PROGRESS });
+      return;
+    }
+    const awaitingReportSince = ports.now().toISOString();
+    await store.storeState({
+      ...state,
+      verificationQueue: rest,
+      verifyingExternalId: target.externalId,
+      awaitingReportSince,
+    });
+    await alarms.scheduleReportDeadline(reportDeadline(awaitingReportSince));
+    await tabs.show(tabId, target.url);
+  }
+
+  async function claimVerification(): Promise<VerificationRequest | null> {
+    const state = await store.loadState();
+    const canVerify =
+      state.isVerificationDue &&
+      state.isEnabled &&
+      !needsAttention(state) &&
+      state.awaitingReportSince === null &&
+      state.tabId !== null &&
+      ports.isOnline() &&
+      isWithinActiveHours(ports.now());
+    if (!canVerify) {
+      return null;
+    }
+    await store.storeState({ ...state, isVerificationDue: false });
+    return buildVerificationRequest(state.verificationResults, VERIFICATIONS_PER_CYCLE);
+  }
+
+  async function startVerifying(
+    request: VerificationRequest,
+    outcome: VerificationOutcome,
+  ): Promise<void> {
+    if (outcome.kind !== "answered") {
+      return;
+    }
+    const state = await store.loadState();
+    const answered: WatchState = {
+      ...state,
+      verificationResults: withoutSentResults(state.verificationResults, request.results),
+    };
+    const { tabId } = answered;
+    const canShow =
+      answered.isEnabled && !needsAttention(answered) && answered.awaitingReportSince === null;
+    if (tabId === null || !canShow || outcome.due.length === 0) {
+      await store.storeState(answered);
+      return;
+    }
+    await showNextListingToVerify({ ...answered, verificationQueue: outcome.due }, tabId);
+  }
+
+  async function verifyListings(): Promise<void> {
+    if (isVerificationInFlight) {
+      return;
+    }
+    isVerificationInFlight = true;
+    try {
+      const request = await inOrder(claimVerification);
+      if (request === null) {
+        return;
+      }
+      const outcome = await ports.verifyListings(request);
+      await inOrder(() => startVerifying(request, outcome));
+    } finally {
+      isVerificationInFlight = false;
+    }
   }
 
   async function decideAndAct(): Promise<WatchCycleOutcome> {
@@ -257,7 +350,8 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
       inOrder(async () => {
         const state = await store.loadState();
         const isFromWatchTab = state.tabId !== null && state.tabId === tabId;
-        if (!state.isEnabled || needsAttention(state) || !isFromWatchTab) {
+        const isVerifying = state.verifyingExternalId !== null;
+        if (!state.isEnabled || needsAttention(state) || !isFromWatchTab || isVerifying) {
           return false;
         }
         const isFromDocumentBeforeReload =
@@ -267,13 +361,22 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
         if (isFromDocumentBeforeReload || report.listings.length === 0) {
           return false;
         }
+        const isFirstReportOfTheCycle =
+          state.awaitingReportSince !== null && !state.isAwaitingCatchUpPage;
+        const nextCatchUpPage = state.isAwaitingCatchUpPage
+          ? state.nextCatchUpPage + 1
+          : state.nextCatchUpPage;
+        const willShowCatchUpPage =
+          isFirstReportOfTheCycle &&
+          hasCatchUpPagesLeft({ ...state, nextCatchUpPage }) &&
+          ports.isOnline();
         const reported: WatchState = {
           ...state,
           awaitingReportSince: null,
           isAwaitingCatchUpPage: false,
-          nextCatchUpPage: state.isAwaitingCatchUpPage
-            ? state.nextCatchUpPage + 1
-            : state.nextCatchUpPage,
+          isVerificationDue:
+            state.isVerificationDue || (state.awaitingReportSince !== null && !willShowCatchUpPage),
+          nextCatchUpPage,
           lastReportDocumentId: documentId ?? state.lastReportDocumentId,
           lastCheckAt: ports.now().toISOString(),
         };
@@ -285,21 +388,56 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
             await store.loadDeliveredKeys(),
           ),
         );
-        const isFirstReportOfTheCycle =
-          state.awaitingReportSince !== null && !state.isAwaitingCatchUpPage;
-        if (isFirstReportOfTheCycle && hasCatchUpPagesLeft(reported) && ports.isOnline()) {
+        if (willShowCatchUpPage) {
           await showCatchUpPage(reported, tabId);
         }
         return true;
       }),
 
+    acceptListingStatus: (report, tabId) =>
+      inOrder(async () => {
+        const state = await store.loadState();
+        const isAwaited =
+          state.isEnabled &&
+          !needsAttention(state) &&
+          state.tabId === tabId &&
+          state.awaitingReportSince !== null &&
+          state.verifyingExternalId === report.externalId;
+        if (!isAwaited) {
+          return false;
+        }
+        const verificationResults =
+          report.status === "unrecognized"
+            ? state.verificationResults
+            : [
+                ...state.verificationResults,
+                { externalId: report.externalId, status: report.status },
+              ].slice(-MAX_KEPT_RESULTS);
+        const reported: WatchState = {
+          ...state,
+          verificationResults,
+          verifyingExternalId: null,
+          awaitingReportSince: null,
+        };
+        if (reported.verificationQueue.length === 0) {
+          await store.storeState(reported);
+          await tabs.show(tabId, WATCH_URL);
+          return true;
+        }
+        await showNextListingToVerify(reported, tabId);
+        return true;
+      }),
+
     deliverPending,
+
+    verifyListings,
 
     setEnabled: (isEnabled) =>
       inOrder(async () => {
         const previous = await store.loadState();
         const state: WatchState = {
           ...previous,
+          ...(isEnabled ? {} : WITHOUT_VERIFICATION_IN_PROGRESS),
           isEnabled,
           awaitingReportSince: isEnabled ? previous.awaitingReportSince : null,
           isAwaitingCatchUpPage: isEnabled && previous.isAwaitingCatchUpPage,
@@ -312,6 +450,7 @@ export function createPlusvaliaWatch(ports: WatchPorts): PlusvaliaWatch {
       inOrder(async () => {
         const state: WatchState = {
           ...(await store.loadState()),
+          ...WITHOUT_VERIFICATION_IN_PROGRESS,
           attentionReason: null,
           awaitingReportSince: null,
           isAwaitingCatchUpPage: false,

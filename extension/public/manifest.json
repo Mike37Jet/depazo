@@ -35,6 +35,11 @@
       "run_at": "document_idle"
     },
     {
+      "matches": ["https://www.plusvalia.com/propiedades/*"],
+      "js": ["content/plusvaliaListing.js"],
+      "run_at": "document_idle"
+    },
+    {
       "matches": ["https://www.facebook.com/*"],
       "js": ["content/marketplace.js"],
       "run_at": "document_idle"

@@ -1,12 +1,18 @@
 import type { CaptureExport } from "../capture/capturedListing";
 import {
+  exchangeVerification,
+  type VerificationOutcome,
+  type VerificationRequest,
+} from "./listingVerification";
+import {
   type DeliveryOutcome,
   exchangeWithNativeHost,
   NATIVE_HOST_NAME,
+  type NativeHostConnection,
   type NativeHostPort,
 } from "./nativeDelivery";
 import type { AttentionBadge, WatchAlarms, WatchTab, WatchTabs } from "./plusvaliaWatch";
-import { WATCH_PERIOD_MINUTES, WATCH_TAB_URL_PREFIX } from "./watchSchedule";
+import { isWatchTabUrl, WATCH_PERIOD_MINUTES } from "./watchSchedule";
 
 export const WATCH_CYCLE_ALARM = "watchCycle";
 export const REPORT_DEADLINE_ALARM = "watchReportDeadline";
@@ -33,7 +39,7 @@ export const chromeWatchTabs: WatchTabs = {
     const pinnedTabs = await chrome.tabs.query({ pinned: true });
     return pinnedTabs.flatMap((tab) => {
       const url = tab.url || tab.pendingUrl;
-      return tab.id !== undefined && url?.startsWith(WATCH_TAB_URL_PREFIX)
+      return tab.id !== undefined && url !== undefined && isWatchTabUrl(url)
         ? [{ id: tab.id, url }]
         : [];
     });
@@ -105,17 +111,22 @@ function connectToNativeHost(): NativeHostPort {
   };
 }
 
+const nativeHostConnection: NativeHostConnection = {
+  connect: connectToNativeHost,
+  startTimeout: (onTimeout, milliseconds) => {
+    const timeout = setTimeout(onTimeout, milliseconds);
+    return () => clearTimeout(timeout);
+  },
+};
+
 export function deliverThroughNativeHost(capture: CaptureExport): Promise<DeliveryOutcome> {
-  return exchangeWithNativeHost(
-    {
-      connect: connectToNativeHost,
-      startTimeout: (onTimeout, milliseconds) => {
-        const timeout = setTimeout(onTimeout, milliseconds);
-        return () => clearTimeout(timeout);
-      },
-    },
-    capture,
-  );
+  return exchangeWithNativeHost(nativeHostConnection, capture);
+}
+
+export function verifyThroughNativeHost(
+  request: VerificationRequest,
+): Promise<VerificationOutcome> {
+  return exchangeVerification(nativeHostConnection, request);
 }
 
 export async function isRestoringSession(): Promise<boolean> {

@@ -8,6 +8,7 @@ import {
   isRestoringSession,
   REPORT_DEADLINE_ALARM,
   STARTUP_CYCLE_ALARM,
+  verifyThroughNativeHost,
   WATCH_CYCLE_ALARM,
 } from "../watch/chromeWatchPorts";
 import { createPlusvaliaWatch } from "../watch/plusvaliaWatch";
@@ -22,6 +23,7 @@ const watch = createPlusvaliaWatch({
   alarms: chromeWatchAlarms,
   badge: chromeAttentionBadge,
   deliverCapture: deliverThroughNativeHost,
+  verifyListings: verifyThroughNativeHost,
 });
 
 function reportFailure(error: unknown): void {
@@ -30,6 +32,10 @@ function reportFailure(error: unknown): void {
 
 function deliverInBackground(): void {
   watch.deliverPending().catch(reportFailure);
+}
+
+function verifyInBackground(): void {
+  watch.verifyListings().catch(reportFailure);
 }
 
 async function runCycleThenDeliver(): Promise<void> {
@@ -79,8 +85,12 @@ async function handleMessage(message: ClassifiedMessage): Promise<boolean> {
     );
     if (isAccepted) {
       deliverInBackground();
+      verifyInBackground();
     }
     return isAccepted;
+  }
+  if (message.kind === "listingStatusReport") {
+    return watch.acceptListingStatus(message.report, message.tabId);
   }
   return false;
 }
