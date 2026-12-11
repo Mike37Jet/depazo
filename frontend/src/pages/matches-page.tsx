@@ -7,10 +7,12 @@ import { GLASS_BUTTON_CLASSES, GlassSurface } from "../components/atoms/glass-su
 import { EmptyState } from "../components/molecules/empty-state";
 import { StatusMessage } from "../components/molecules/status-message";
 import { Toast } from "../components/molecules/toast";
+import { FilterSheet } from "../components/organisms/filter-sheet";
 import { MatchList, MatchListSkeleton } from "../components/organisms/match-list";
+import { SearchProfileForm } from "../components/organisms/search-profile-form";
 import { TabPage } from "../components/templates/tab-page";
 import { describeReport, explainEmptyReport } from "../format/matches-report";
-import { describeFilters } from "../format/search-profile";
+import { describeFilters, withoutFilter } from "../format/search-profile";
 import { useInstallApp } from "../hooks/use-install-app";
 import {
   type SavedToggle,
@@ -19,7 +21,9 @@ import {
   useToggleSaved,
 } from "../hooks/use-listing-reactions";
 import { useMatches } from "../hooks/use-matches";
-import { useSearchProfile } from "../hooks/use-search-profile";
+import { useNeighborhoods } from "../hooks/use-neighborhoods";
+import { useSearchPreview } from "../hooks/use-search-preview";
+import { useSaveSearchProfile, useSearchProfile } from "../hooks/use-search-profile";
 import { useUndoWindow } from "../hooks/use-undo-window";
 import type { Match, Matches } from "../services/api-client";
 
@@ -38,6 +42,10 @@ export function MatchesPage() {
   const undo = useUndoWindow<DiscardedListing>();
   const installApp = useInstallApp();
   const [isInstallHintVisible, setIsInstallHintVisible] = useState(false);
+  const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
+  const save = useSaveSearchProfile();
+  const searchPreview = useSearchPreview();
+  const neighborhoods = useNeighborhoods();
   const report = matches.data;
   const canOfferInstall =
     installApp.availability === "prompt" || installApp.availability === "manual";
@@ -83,9 +91,20 @@ export function MatchesPage() {
               <Download aria-hidden="true" />
             </button>
           )}
-          <Link to="/busqueda" aria-label="Editar búsqueda" className={GLASS_BUTTON_CLASSES}>
-            <SlidersHorizontal aria-hidden="true" />
-          </Link>
+          {profile.data ? (
+            <button
+              type="button"
+              aria-label="Filtros"
+              onClick={() => setIsFilterSheetOpen(true)}
+              className={GLASS_BUTTON_CLASSES}
+            >
+              <SlidersHorizontal aria-hidden="true" />
+            </button>
+          ) : (
+            <Link to="/busqueda" aria-label="Editar búsqueda" className={GLASS_BUTTON_CLASSES}>
+              <SlidersHorizontal aria-hidden="true" />
+            </Link>
+          )}
         </GlassSurface>
       }
     >
@@ -93,7 +112,19 @@ export function MatchesPage() {
         <ul aria-label="Filtros activos" className="flex flex-wrap gap-2">
           {filters.map((filter) => (
             <li key={filter.label}>
-              <Chip label={filter.label} isActive={filter.isPrimary} />
+              <Chip
+                label={filter.label}
+                isActive={filter.isPrimary}
+                onSelect={() => setIsFilterSheetOpen(true)}
+                {...(filter.removes && profile.data
+                  ? {
+                      onRemove: () =>
+                        profile.data &&
+                        filter.removes &&
+                        save.mutate(withoutFilter(profile.data, filter.removes)),
+                    }
+                  : {})}
+              />
             </li>
           ))}
         </ul>
@@ -134,7 +165,33 @@ export function MatchesPage() {
           onDiscard={discardMatch}
         />
       )}
-      {(toggleSaved.isError || discard.isError || restore.isError) && (
+      {profile.data && (
+        <FilterSheet isOpen={isFilterSheetOpen} onOpenChange={setIsFilterSheetOpen}>
+          {isFilterSheetOpen && (
+            <SearchProfileForm
+              profile={profile.data}
+              preview={searchPreview.preview}
+              isPreviewStale={searchPreview.isStale}
+              isSaving={save.isPending}
+              isFooterSticky
+              status={
+                save.isError
+                  ? {
+                      tone: "error",
+                      message: "No pudimos guardar tus filtros. Inténtalo de nuevo.",
+                    }
+                  : null
+              }
+              neighborhoodOptions={neighborhoods.data}
+              onDraftChange={searchPreview.onDraftChange}
+              onSave={(input) =>
+                save.mutate(input, { onSuccess: () => setIsFilterSheetOpen(false) })
+              }
+            />
+          )}
+        </FilterSheet>
+      )}
+      {(toggleSaved.isError || discard.isError || restore.isError || save.isError) && (
         <StatusMessage tone="error" message="No pudimos guardar el cambio. Inténtalo de nuevo." />
       )}
       {isInstallHintVisible && !undo.item && (

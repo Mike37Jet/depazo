@@ -12,6 +12,8 @@ export type CriterionScore = components["schemas"]["CriterionBody"];
 export type Neighborhood = components["schemas"]["NeighborhoodBody"];
 export type Reaction = components["schemas"]["ReactionBody"]["reaction"];
 export type ListingReference = Pick<ListingSummary, "source" | "external_id">;
+export type SearchPreview = components["schemas"]["SearchPreviewBody"];
+export type SearchSuggestion = components["schemas"]["SuggestionBody"];
 
 export class ApiRequestError extends Error {
   override name = "ApiRequestError";
@@ -24,6 +26,7 @@ export class ApiRequestError extends Error {
 export interface DepazoApi {
   readSearchProfile(): Promise<SearchProfile | null>;
   saveSearchProfile(profile: SearchProfileInput): Promise<SearchProfile>;
+  previewSearchProfile(profile: SearchProfileInput): Promise<SearchPreview>;
   listMatches(limit: number): Promise<Matches | null>;
   listNeighborhoods(): Promise<Neighborhood[]>;
   listSavedListings(): Promise<Match[] | null>;
@@ -69,6 +72,15 @@ export function createDepazoApi(baseUrl: string, auth: AuthGateway): DepazoApi {
     },
     async saveSearchProfile(profile) {
       const { data, response } = await client.PUT("/me/search-profile", { body: profile });
+      if (!data) {
+        throw new ApiRequestError(response.status);
+      }
+      return data;
+    },
+    async previewSearchProfile(profile) {
+      const { data, response } = await client.POST("/me/search-profile/preview", {
+        body: profile,
+      });
       if (!data) {
         throw new ApiRequestError(response.status);
       }

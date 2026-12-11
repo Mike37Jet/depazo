@@ -1,4 +1,8 @@
-import type { SearchProfile, SearchProfileInput } from "../../services/api-client";
+import type {
+  SearchProfile,
+  SearchProfileInput,
+  SearchSuggestion,
+} from "../../services/api-client";
 
 export interface SearchProfileFormValues {
   maxMonthlyCost: string;
@@ -156,4 +160,24 @@ function numberOrNull(value: Parsed): number | null {
 
 function asText(value: number | null | undefined): string {
   return value === null || value === undefined ? "" : String(value);
+}
+
+export function applySuggestion(
+  values: SearchProfileFormValues,
+  suggestion: SearchSuggestion,
+): SearchProfileFormValues {
+  switch (suggestion.relaxation) {
+    case "raise_max_cost":
+      return { ...values, maxMonthlyCost: asText(suggestion.max_monthly_cost_usd) };
+    case "drop_min_cost":
+      return { ...values, minMonthlyCost: "" };
+    case "drop_min_bedrooms":
+      return { ...values, minBedrooms: "" };
+    case "drop_max_bedrooms":
+      return { ...values, maxBedrooms: "" };
+    case "drop_min_bathrooms":
+      return { ...values, minBathrooms: "" };
+    case "drop_min_area":
+      return { ...values, minArea: "" };
+  }
 }

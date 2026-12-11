@@ -1,9 +1,12 @@
 import type { SearchProfile } from "../services/api-client";
 import { formatUsd } from "./currency";
 
+export type RemovableFilter = "bedrooms" | "bathrooms" | "area" | "neighborhoods";
+
 export interface FilterChip {
   label: string;
   isPrimary: boolean;
+  removes?: RemovableFilter;
 }
 
 export function describeFilters(profile: SearchProfile): FilterChip[] {
@@ -12,10 +15,10 @@ export function describeFilters(profile: SearchProfile): FilterChip[] {
     { label: `Hasta ${formatUsd(profile.max_monthly_cost_usd)}`, isPrimary: true },
     describeBedrooms(profile.min_bedrooms, profile.max_bedrooms),
     typeof profile.min_bathrooms === "number"
-      ? { label: `${profile.min_bathrooms}+ baños`, isPrimary: false }
+      ? { label: `${profile.min_bathrooms}+ baños`, isPrimary: false, removes: "bathrooms" }
       : null,
     typeof profile.min_area_m2 === "number"
-      ? { label: `${Math.round(profile.min_area_m2)}+ m²`, isPrimary: false }
+      ? { label: `${Math.round(profile.min_area_m2)}+ m²`, isPrimary: false, removes: "area" }
       : null,
     firstNeighborhood
       ? {
@@ -24,6 +27,7 @@ export function describeFilters(profile: SearchProfile): FilterChip[] {
               ? `${firstNeighborhood} +${otherNeighborhoods.length}`
               : firstNeighborhood,
           isPrimary: false,
+          removes: "neighborhoods",
         }
       : null,
   ];
@@ -51,13 +55,26 @@ function describeBedrooms(
 ): FilterChip | null {
   if (typeof minimum === "number" && typeof maximum === "number") {
     const range = minimum === maximum ? `${minimum}` : `${minimum} a ${maximum}`;
-    return { label: `${range} hab`, isPrimary: false };
+    return { label: `${range} hab`, isPrimary: false, removes: "bedrooms" };
   }
   if (typeof minimum === "number") {
-    return { label: `${minimum}+ hab`, isPrimary: false };
+    return { label: `${minimum}+ hab`, isPrimary: false, removes: "bedrooms" };
   }
   if (typeof maximum === "number") {
-    return { label: `Hasta ${maximum} hab`, isPrimary: false };
+    return { label: `Hasta ${maximum} hab`, isPrimary: false, removes: "bedrooms" };
   }
   return null;
+}
+
+export function withoutFilter(profile: SearchProfile, filter: RemovableFilter): SearchProfile {
+  switch (filter) {
+    case "bedrooms":
+      return { ...profile, min_bedrooms: null, max_bedrooms: null };
+    case "bathrooms":
+      return { ...profile, min_bathrooms: null };
+    case "area":
+      return { ...profile, min_area_m2: null };
+    case "neighborhoods":
+      return { ...profile, preferred_neighborhoods: [] };
+  }
 }

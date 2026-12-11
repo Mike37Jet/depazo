@@ -4,6 +4,7 @@ import { StatusMessage } from "../components/molecules/status-message";
 import { SearchProfileForm } from "../components/organisms/search-profile-form";
 import { TabPage } from "../components/templates/tab-page";
 import { useNeighborhoods } from "../hooks/use-neighborhoods";
+import { useSearchPreview } from "../hooks/use-search-preview";
 import { useSaveSearchProfile, useSearchProfile } from "../hooks/use-search-profile";
 import {
   useDismissSharedSearch,
@@ -26,6 +27,7 @@ export function SearchProfilePage() {
   const received = useReceivedSharedSearch();
   const dismissReceived = useDismissSharedSearch();
   const share = useShareSearch();
+  const searchPreview = useSearchPreview();
   const shareMessage =
     share.data === "copied" || share.data === "unavailable" ? SHARE_MESSAGES[share.data] : null;
 
@@ -79,6 +81,9 @@ export function SearchProfilePage() {
           key={received.status === "ready" ? received.token : "own"}
           profile={profile.data}
           draft={received.status === "ready" ? received.search : undefined}
+          preview={searchPreview.preview}
+          isPreviewStale={searchPreview.isStale}
+          onDraftChange={searchPreview.onDraftChange}
           isSaving={save.isPending}
           status={status}
           neighborhoodOptions={neighborhoods.data}

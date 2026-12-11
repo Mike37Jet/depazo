@@ -1,7 +1,8 @@
 import { screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
-import { aMatch, aReport } from "../test/api-fixtures";
+import { describe, expect, it, vi } from "vitest";
+import type { SearchProfileInput } from "../services/api-client";
+import { aMatch, aReport, SAVED_PROFILE } from "../test/api-fixtures";
 import { FakeAppInstaller } from "../test/fake-app-installer";
 import { FakeAuthGateway, SIGNED_IN } from "../test/fake-auth-gateway";
 import { FakePushGateway } from "../test/fake-push-gateway";
@@ -121,6 +122,46 @@ describe("MatchesPage", () => {
     expect(
       await screen.findByText("134 de 550 anuncios encajan con tu búsqueda · ves los 1 mejores"),
     ).toBeInTheDocument();
+  });
+
+  it("edits the filters in a sheet that says how many departments it will show", async () => {
+    let saved: SearchProfileInput | null = null;
+    server.use(
+      http.get(`${API_BASE_URL}/me/search-profile`, () => HttpResponse.json(SAVED_PROFILE)),
+      http.get(`${API_BASE_URL}/me/matches`, () => HttpResponse.json(aReport([aMatch()]))),
+      http.put(`${API_BASE_URL}/me/search-profile`, async ({ request }) => {
+        saved = (await request.json()) as SearchProfileInput;
+        return HttpResponse.json(saved);
+      }),
+    );
+    const { user } = renderApp("/");
+
+    await user.click(await screen.findByRole("button", { name: "Filtros" }));
+    await user.click(await screen.findByRole("button", { name: "Ver 3 departamentos" }));
+
+    await vi.waitFor(() => expect(saved?.max_monthly_cost_usd).toBe(900));
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Ver 3 departamentos" })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("drops a filter from its chip", async () => {
+    let saved: SearchProfileInput | null = null;
+    server.use(
+      http.get(`${API_BASE_URL}/me/search-profile`, () => HttpResponse.json(SAVED_PROFILE)),
+      http.get(`${API_BASE_URL}/me/matches`, () => HttpResponse.json(aReport([aMatch()]))),
+      http.put(`${API_BASE_URL}/me/search-profile`, async ({ request }) => {
+        saved = (await request.json()) as SearchProfileInput;
+        return HttpResponse.json(saved);
+      }),
+    );
+    const { user } = renderApp("/");
+
+    await user.click(await screen.findByRole("button", { name: "Quitar 2+ hab" }));
+
+    await vi.waitFor(() => expect(saved).not.toBeNull());
+    expect(saved).toMatchObject({ min_bedrooms: null, max_monthly_cost_usd: 900 });
+    expect(screen.queryByRole("button", { name: "Quitar Hasta $900" })).not.toBeInTheDocument();
   });
 
   it("returns to sign-in when the session is no longer accepted", async () => {

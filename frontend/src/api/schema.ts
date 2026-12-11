@@ -95,6 +95,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/me/search-profile/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["preview_search_profile_me_search_profile_preview_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/neighborhoods": {
     parameters: {
       query?: never;
@@ -176,8 +192,21 @@ export interface components {
     ReactionBody: {
       reaction: components["schemas"]["Reaction"];
     };
+    Relaxation:
+      | "raise_max_cost"
+      | "drop_min_cost"
+      | "drop_min_bedrooms"
+      | "drop_max_bedrooms"
+      | "drop_min_bathrooms"
+      | "drop_min_area";
     SavedListingsBody: {
       matches: components["schemas"]["MatchBody"][];
+    };
+    SearchPreviewBody: {
+      match_count: number;
+      match_scores: number[];
+      monthly_costs_usd: number[];
+      suggestions: components["schemas"]["SuggestionBody"][];
     };
     "SearchProfileBody-Input": {
       excluded_neighborhoods: string[];
@@ -204,6 +233,11 @@ export interface components {
       min_score: number;
       preferred_neighborhoods: string[];
       weights: components["schemas"]["WeightsBody-Output"];
+    };
+    SuggestionBody: {
+      gained_count: number;
+      max_monthly_cost_usd: number | null;
+      relaxation: components["schemas"]["Relaxation"];
     };
     ValidationError: {
       ctx?: Record<string, never>;
@@ -456,6 +490,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SearchProfileBody-Output"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  preview_search_profile_me_search_profile_preview_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SearchProfileBody-Input"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SearchPreviewBody"];
         };
       };
       422: {

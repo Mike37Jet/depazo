@@ -5,9 +5,10 @@ export interface ChipProps {
   label: string;
   isActive?: boolean;
   onRemove?: () => void;
+  onSelect?: () => void;
 }
 
-export function Chip({ label, isActive = false, onRemove }: ChipProps) {
+export function Chip({ label, isActive = false, onRemove, onSelect }: ChipProps) {
   return (
     <span
       className={joinClassNames(
@@ -18,7 +19,13 @@ export function Chip({ label, isActive = false, onRemove }: ChipProps) {
           : "bg-surface text-label shadow-[inset_0_0_0_1px_var(--separator)]",
       )}
     >
-      {label}
+      {onSelect ? (
+        <button type="button" onClick={onSelect} className="pressable -my-2 min-h-11 text-inherit">
+          {label}
+        </button>
+      ) : (
+        label
+      )}
       {onRemove && (
         <button
           type="button"

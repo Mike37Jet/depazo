@@ -1,13 +1,13 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { encodeSharedSearch, readSharedSearchToken } from "../format/shared-search";
 import type { SearchProfileInput } from "../services/api-client";
 import { SAVED_PROFILE } from "../test/api-fixtures";
 import { FakeAuthGateway, SIGNED_IN } from "../test/fake-auth-gateway";
 import { FakeShareGateway } from "../test/fake-share-gateway";
 import { renderApp } from "../test/render-app";
-import { API_BASE_URL, server } from "../test/server";
+import { API_BASE_URL, SEARCH_PREVIEW, server } from "../test/server";
 
 describe("SearchProfilePage", () => {
   it("marks the maximum budget as the only required field", async () => {
@@ -18,7 +18,6 @@ describe("SearchProfilePage", () => {
 
     expect(await screen.findByLabelText("Máximo al mes (USD)")).toBeRequired();
     expect(screen.getByLabelText("Mínimo al mes (USD)")).not.toBeRequired();
-    expect(screen.getByLabelText("Habitaciones mínimas")).not.toBeRequired();
     expect(screen.getByText(/Obligatorio/)).toBeInTheDocument();
   });
 
@@ -82,9 +81,54 @@ describe("SearchProfilePage", () => {
     await user.click(await screen.findByRole("button", { name: "Guardar búsqueda" }));
     await screen.findByRole("status");
 
-    await user.type(screen.getByLabelText("Baños mínimos"), "1");
+    await user.click(
+      within(screen.getByRole("group", { name: "Baños mínimos" })).getByRole("button", {
+        name: "1+",
+      }),
+    );
 
     expect(screen.queryByText(/Búsqueda guardada/)).not.toBeInTheDocument();
+  });
+
+  it("counts what the draft would show and applies a suggested relaxation", async () => {
+    const previewed: SearchProfileInput[] = [];
+    server.use(
+      http.get(`${API_BASE_URL}/me/search-profile`, () => HttpResponse.json(SAVED_PROFILE)),
+      http.post(`${API_BASE_URL}/me/search-profile/preview`, async ({ request }) => {
+        previewed.push((await request.json()) as SearchProfileInput);
+        return HttpResponse.json({
+          ...SEARCH_PREVIEW,
+          suggestions: [
+            { relaxation: "raise_max_cost", gained_count: 8, max_monthly_cost_usd: 950 },
+          ],
+        });
+      }),
+    );
+    const { user } = renderApp("/busqueda");
+
+    expect(await screen.findByText("Con estos filtros verás 3 departamentos.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Subir a .*950 · \+8/ }));
+
+    expect(screen.getByLabelText("Máximo al mes (USD)")).toHaveValue("950");
+    await vi.waitFor(() => expect(previewed.at(-1)?.max_monthly_cost_usd).toBe(950));
+  });
+
+  it("shows how many listings each strictness level keeps and saves the chosen one", async () => {
+    let saved: SearchProfileInput | null = null;
+    server.use(
+      http.get(`${API_BASE_URL}/me/search-profile`, () => HttpResponse.json(SAVED_PROFILE)),
+      http.put(`${API_BASE_URL}/me/search-profile`, async ({ request }) => {
+        saved = (await request.json()) as SearchProfileInput;
+        return HttpResponse.json(saved);
+      }),
+    );
+    const { user } = renderApp("/busqueda");
+
+    await user.click(await screen.findByRole("button", { name: "Mejores · 1" }));
+    await user.click(screen.getByRole("button", { name: "Guardar búsqueda" }));
+
+    expect(screen.getByRole("button", { name: "Todos · 4" })).toBeInTheDocument();
+    await vi.waitFor(() => expect(saved?.min_score).toBe(80));
   });
 
   it("suggests real sectors while typing and adds the one picked", async () => {
@@ -181,7 +225,11 @@ describe("SearchProfilePage", () => {
 
       expect(await screen.findByRole("heading", { name: /compartieron/ })).toBeInTheDocument();
       expect(screen.getByLabelText("Máximo al mes (USD)")).toHaveValue("650");
-      expect(screen.getByLabelText("Habitaciones máximas")).toHaveValue("3");
+      expect(
+        within(screen.getByRole("group", { name: "Habitaciones máximas" })).getByRole("button", {
+          name: "3",
+        }),
+      ).toHaveAttribute("aria-pressed", "true");
       await user.click(screen.getByRole("button", { name: "Guardar búsqueda" }));
 
       expect(await screen.findByRole("status")).toHaveTextContent("Búsqueda guardada");
