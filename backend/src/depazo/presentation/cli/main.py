@@ -48,6 +48,7 @@ from depazo.domain.listing import Listing
 from depazo.domain.scoring import monthly_cost_usd
 from depazo.domain.search_profile import SearchProfile
 from depazo.infrastructure.notifications.web_push_sender import WebPushSettings
+from depazo.infrastructure.persistence.connection_retry import retry_when_connection_drops
 from depazo.infrastructure.persistence.database import DatabaseNotConfiguredError
 from depazo.presentation.api.app import describe_api
 from depazo.presentation.cli.native_messaging import (
@@ -330,9 +331,8 @@ async def _collect(
         return CollectionOutcome(await _collect_only(open_source, pages), None, ())
     async with open_unit_of_work_factory() as open_unit_of_work:
         report = await _collect_only(open_source, pages)
-        summary = await RecordListings(open_unit_of_work, lambda: datetime.now(UTC)).execute(
-            report.listings
-        )
+        recorder = RecordListings(open_unit_of_work, lambda: datetime.now(UTC))
+        summary = await retry_when_connection_drops(lambda: recorder.execute(report.listings))
         push_report = None
         if push_settings is not None:
             async with open_push_sender(push_settings) as sender:

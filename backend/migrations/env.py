@@ -3,6 +3,7 @@ import asyncio
 from alembic import context
 from sqlalchemy import Connection
 
+from depazo.infrastructure.persistence.connection_retry import retry_when_connection_drops
 from depazo.infrastructure.persistence.database import (
     create_database_engine,
     database_url_from_environment,
@@ -24,4 +25,4 @@ async def run_migrations_online() -> None:
     await engine.dispose()
 
 
-asyncio.run(run_migrations_online())
+asyncio.run(retry_when_connection_drops(run_migrations_online))
