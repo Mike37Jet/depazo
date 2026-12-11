@@ -48,6 +48,10 @@ from depazo.infrastructure.sources.capture.capture_file import (
     InvalidCaptureFileError,
     read_capture_message,
 )
+from depazo.infrastructure.sources.capture.verification_message import (
+    VerificationMessage,
+    read_verification_message,
+)
 from depazo.infrastructure.sources.icasas import parser as icasas_parser
 from depazo.infrastructure.sources.icasas import source as icasas
 from depazo.infrastructure.sources.marketplace import parser as marketplace_parser
@@ -85,6 +89,7 @@ __all__ = [
     "PhotoStoreNotConfiguredError",
     "PushNotConfiguredError",
     "UnknownSourceError",
+    "VerificationMessage",
     "create_api_app",
     "email_alert_settings_from_environment",
     "load_search_profile",
@@ -97,6 +102,7 @@ __all__ = [
     "open_push_sender",
     "open_unit_of_work_factory",
     "read_capture_message",
+    "read_verification_message",
     "web_push_settings_from_environment",
 ]
 

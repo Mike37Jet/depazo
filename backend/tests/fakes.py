@@ -19,6 +19,7 @@ class InMemoryListingRepository:
         self.saved: dict[SourceAndId, tuple[Listing, datetime]] = {}
         self.price_history: list[tuple[Listing, datetime]] = []
         self.retired: set[SourceAndId] = set()
+        self.saved_by_users: set[SourceAndId] = set()
 
     async def find(self, source: str, external_id: str) -> Listing | None:
         stored = self.saved.get((source, external_id))
@@ -42,6 +43,32 @@ class InMemoryListingRepository:
         )
         self.retired |= set(unseen)
         return [ListingKey(source=source, external_id=external_id) for _, external_id in unseen]
+
+    async def retire(self, keys: Sequence[ListingKey]) -> Sequence[ListingKey]:
+        active = [key for key in keys if self._is_active((key.source, key.external_id))]
+        self.retired |= {(key.source, key.external_id) for key in active}
+        return active
+
+    async def mark_seen(self, keys: Sequence[ListingKey], seen_at: datetime) -> int:
+        seen = [(key.source, key.external_id) for key in keys]
+        active = [key for key in seen if self._is_active(key)]
+        for key in active:
+            self.saved[key] = (self.saved[key][0], seen_at)
+        return len(active)
+
+    async def list_due_for_verification(
+        self, source: str, seen_before: datetime, limit: int
+    ) -> Sequence[Listing]:
+        due = [
+            (key not in self.saved_by_users, seen_at, listing)
+            for key, (listing, seen_at) in self.saved.items()
+            if listing.source == source and seen_at < seen_before and self._is_active(key)
+        ]
+        due.sort(key=lambda entry: (entry[0], entry[1]))
+        return [listing for _, _, listing in due[:limit]]
+
+    def _is_active(self, key: SourceAndId) -> bool:
+        return key in self.saved and key not in self.retired
 
 
 class InMemoryPhotoStore:
@@ -107,10 +134,19 @@ class InMemoryListingReactionRepository:
         if await self._listings.find(key.source, key.external_id) is None:
             return False
         self.saved[(user_id, key)] = reaction
+        self._remember_saved_listings()
         return True
 
     async def clear(self, user_id: UUID, key: ListingKey) -> None:
         self.saved.pop((user_id, key), None)
+        self._remember_saved_listings()
+
+    def _remember_saved_listings(self) -> None:
+        self._listings.saved_by_users = {
+            (key.source, key.external_id)
+            for (_, key), reaction in self.saved.items()
+            if reaction is Reaction.SAVED
+        }
 
 
 class InMemoryPushSubscriptionRepository:

@@ -1,7 +1,9 @@
+import asyncio
 import json
 import struct
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from typer.testing import CliRunner
@@ -12,7 +14,7 @@ from depazo.infrastructure.sources.capture.capture_file import (
     MAX_CAPTURE_MESSAGE_LISTINGS,
 )
 from depazo.presentation.cli.main import app
-from tests.builders import a_capture, a_captured_listing, a_native_message
+from tests.builders import a_capture, a_captured_listing, a_listing, a_native_message
 from tests.fakes import InMemoryUnitOfWork
 
 runner = CliRunner()
@@ -20,6 +22,7 @@ INVALID_CAPTURE = {"ok": False, "error": "invalid_capture"}
 UNAVAILABLE = {"ok": False, "error": "unavailable"}
 DATABASE_PASSWORD = "database-password-that-must-not-leak"  # noqa: S105
 UNREACHABLE_DATABASE_URL = f"postgresql://depazo:{DATABASE_PASSWORD}@127.0.0.1:1/depazo"
+LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def the_only_reply(stdout: bytes) -> dict[str, object]:
@@ -241,3 +244,67 @@ def test_rejects_the_extension_origin_as_an_argument_without_replying() -> None:
 
     assert result.exit_code == 2
     assert result.stdout_bytes == b""
+
+
+def a_verification(results: list[dict[str, str]], limit: int = 3) -> bytes:
+    message = {"format": "depazo.verification", "version": 1, "results": results, "limit": limit}
+    return a_native_message(json.dumps(message).encode("utf-8"))
+
+
+def store_plusvalia(storage: InMemoryUnitOfWork, *external_ids: str) -> None:
+    for external_id in external_ids:
+        save = storage.listings.save(
+            a_listing(
+                source="plusvalia",
+                external_id=external_id,
+                url=f"https://www.plusvalia.com/propiedades/clasificado/depa-{external_id}.html",
+            ),
+            LONG_AGO,
+        )
+        asyncio.run(save)
+
+
+def test_applies_the_results_and_replies_with_the_next_listings_to_verify(
+    storage: InMemoryUnitOfWork,
+) -> None:
+    store_plusvalia(storage, "gone", "listed", "next")
+    message = a_verification(
+        [
+            {"externalId": "gone", "status": "offline"},
+            {"externalId": "listed", "status": "published"},
+        ]
+    )
+
+    result = runner.invoke(app, ["receive-capture"], input=message)
+
+    assert the_only_reply(result.stdout_bytes) == {
+        "ok": True,
+        "retired": 1,
+        "confirmed": 1,
+        "due": [
+            {
+                "externalId": "next",
+                "url": "https://www.plusvalia.com/propiedades/clasificado/depa-next.html",
+            }
+        ],
+    }
+    assert storage.listings.retired == {("plusvalia", "gone")}
+    assert storage.listings.saved[("plusvalia", "listed")][1] > LONG_AGO + timedelta(days=300)
+    assert storage.committed
+
+
+def test_rejects_a_verification_asking_for_too_many_listings(
+    storage: InMemoryUnitOfWork,
+) -> None:
+    result = runner.invoke(app, ["receive-capture"], input=a_verification([], limit=50))
+
+    assert the_only_reply(result.stdout_bytes) == {"ok": False, "error": "invalid_capture"}
+    assert not storage.committed
+
+
+def test_rejects_an_unknown_verification_status(storage: InMemoryUnitOfWork) -> None:
+    message = a_verification([{"externalId": "1", "status": "sold"}])
+
+    result = runner.invoke(app, ["receive-capture"], input=message)
+
+    assert the_only_reply(result.stdout_bytes) == {"ok": False, "error": "invalid_capture"}

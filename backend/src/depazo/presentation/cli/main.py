@@ -32,11 +32,13 @@ from depazo.application.use_cases.retire_unseen_listings import (
     RetirementReport,
     RetireUnseenListings,
 )
+from depazo.application.use_cases.verify_listings import VerificationReport, VerifyListings
 from depazo.bootstrap import (
     DATABASE_FAILURES,
     LISTING_SHELF_LIVES,
     MAX_CAPTURE_MESSAGE_BYTES,
     SOURCES_WITH_EXPIRING_PHOTOS,
+    CaptureFile,
     EmailAlertSettings,
     InvalidCaptureFileError,
     InvalidProfileFileError,
@@ -44,6 +46,7 @@ from depazo.bootstrap import (
     PhotoStoreNotConfiguredError,
     PushNotConfiguredError,
     UnknownSourceError,
+    VerificationMessage,
     email_alert_settings_from_environment,
     load_search_profile,
     open_capture_file_source,
@@ -55,6 +58,7 @@ from depazo.bootstrap import (
     open_push_sender,
     open_unit_of_work_factory,
     read_capture_message,
+    read_verification_message,
     web_push_settings_from_environment,
 )
 from depazo.domain.listing import Listing
@@ -185,7 +189,10 @@ def import_capture(
     )
 
 
-@app.command(help="Save one capture sent by the browser extension over native messaging.")
+@app.command(
+    help="Save one capture, or verification results, sent by the browser extension "
+    "over native messaging."
+)
 def receive_capture(
     notify_users: Annotated[
         bool,
@@ -194,16 +201,24 @@ def receive_capture(
         ),
     ] = False,
 ) -> None:
-    reply = _reply_to_capture_message(sys.stdin.buffer, notify_users)
+    reply = _reply_to_native_message(sys.stdin.buffer, notify_users)
     write_native_message(sys.stdout.buffer, reply)
 
 
-def _reply_to_capture_message(stream: BinaryIO, should_notify_users: bool) -> dict[str, object]:
+def _reply_to_native_message(stream: BinaryIO, should_notify_users: bool) -> dict[str, object]:
     try:
-        capture = read_capture_message(read_native_message(stream, MAX_CAPTURE_MESSAGE_BYTES))
+        message = read_native_message(stream, MAX_CAPTURE_MESSAGE_BYTES)
+        verification = read_verification_message(message)
+        if verification is not None:
+            return _reply_to_verification(verification)
+        capture = read_capture_message(message)
     except (InvalidNativeMessageError, InvalidCaptureFileError) as error:
         _report_rejected_capture(error)
         return INVALID_CAPTURE_REPLY
+    return _reply_to_capture(capture, should_notify_users)
+
+
+def _reply_to_capture(capture: CaptureFile, should_notify_users: bool) -> dict[str, object]:
     try:
         push_settings = _push_settings(should_notify_users, should_save=True)
         outcome = asyncio.run(
@@ -230,6 +245,33 @@ def _reply_to_capture_message(stream: BinaryIO, should_notify_users: bool) -> di
         "repriced": len(outcome.summary.repriced_listings),
         "unchanged": outcome.summary.unchanged_count,
     }
+
+
+def _reply_to_verification(message: VerificationMessage) -> dict[str, object]:
+    try:
+        report = asyncio.run(_verify(message))
+    except Exception as error:
+        _report_rejected_capture(error)
+        return UNAVAILABLE_REPLY
+    typer.secho(
+        f"verified: {report.retired_count} retired, {report.confirmed_count} still published, "
+        f"{len(report.due)} due",
+        err=True,
+    )
+    return {
+        "ok": True,
+        "retired": report.retired_count,
+        "confirmed": report.confirmed_count,
+        "due": [{"externalId": listing.external_id, "url": listing.url} for listing in report.due],
+    }
+
+
+async def _verify(message: VerificationMessage) -> VerificationReport:
+    async with open_unit_of_work_factory() as open_unit_of_work:
+        verifier = VerifyListings(open_unit_of_work, lambda: datetime.now(UTC))
+        return await retry_when_connection_drops(
+            lambda: verifier.execute(message.source, message.verified_listings(), message.limit)
+        )
 
 
 def _report_rejected_capture(error: Exception) -> None:

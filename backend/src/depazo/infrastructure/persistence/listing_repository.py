@@ -1,12 +1,17 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import case, exists, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from depazo.domain.listing import GeoPoint, Listing
-from depazo.domain.listing_reaction import ListingKey
-from depazo.infrastructure.persistence.models import ListingPriceRecord, ListingRecord
+from depazo.domain.listing_reaction import ListingKey, Reaction
+from depazo.infrastructure.persistence.models import (
+    ListingPriceRecord,
+    ListingReactionRecord,
+    ListingRecord,
+)
 
 ACTIVE_STATUS = "active"
 RETIRED_STATUS = "retired"
@@ -67,11 +72,60 @@ class SqlAlchemyListingRepository:
         retired_ids = await self._session.scalars(statement)
         return [ListingKey(source=source, external_id=external_id) for external_id in retired_ids]
 
+    async def retire(self, keys: Sequence[ListingKey]) -> Sequence[ListingKey]:
+        if not keys:
+            return []
+        statement = (
+            update(ListingRecord)
+            .where(_has_key_in(keys), ListingRecord.status == ACTIVE_STATUS)
+            .values(status=RETIRED_STATUS)
+            .returning(ListingRecord.source, ListingRecord.external_id)
+        )
+        rows = await self._session.execute(statement)
+        return [ListingKey(source=source, external_id=external_id) for source, external_id in rows]
+
+    async def mark_seen(self, keys: Sequence[ListingKey], seen_at: datetime) -> int:
+        if not keys:
+            return 0
+        statement = (
+            update(ListingRecord)
+            .where(_has_key_in(keys), ListingRecord.status == ACTIVE_STATUS)
+            .values(last_seen_at=seen_at)
+            .returning(ListingRecord.id)
+        )
+        return len((await self._session.scalars(statement)).all())
+
+    async def list_due_for_verification(
+        self, source: str, seen_before: datetime, limit: int
+    ) -> Sequence[Listing]:
+        is_saved = exists().where(
+            ListingReactionRecord.listing_id == ListingRecord.id,
+            ListingReactionRecord.reaction == Reaction.SAVED.value,
+        )
+        statement = (
+            select(ListingRecord)
+            .where(
+                ListingRecord.source == source,
+                ListingRecord.status == ACTIVE_STATUS,
+                ListingRecord.last_seen_at < seen_before,
+            )
+            .order_by(case((is_saved, 0), else_=1), ListingRecord.last_seen_at, ListingRecord.id)
+            .limit(limit)
+        )
+        records = await self._session.scalars(statement)
+        return [_to_listing(record) for record in records]
+
     async def _find_record(self, source: str, external_id: str) -> ListingRecord | None:
         statement = select(ListingRecord).where(
             ListingRecord.source == source, ListingRecord.external_id == external_id
         )
         return await self._session.scalar(statement)
+
+
+def _has_key_in(keys: Sequence[ListingKey]) -> ColumnElement[bool]:
+    return tuple_(ListingRecord.source, ListingRecord.external_id).in_(
+        [(key.source, key.external_id) for key in keys]
+    )
 
 
 def _copy_listing_into(record: ListingRecord, listing: Listing) -> None:
