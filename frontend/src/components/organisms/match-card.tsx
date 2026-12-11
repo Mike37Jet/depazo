@@ -1,4 +1,5 @@
 import { Building2, ChevronDown, ExternalLink, EyeOff, Heart } from "lucide-react";
+import { useState } from "react";
 import { formatUsd } from "../../format/currency";
 import { describeFacts, isSafeHttpsUrl, sourceName } from "../../format/listing";
 import type { ListingSummary, Match } from "../../services/api-client";
@@ -100,14 +101,17 @@ export function MatchCard({ match, onToggleSaved, onDiscard }: MatchCardProps) {
 }
 
 function ListingPhoto({ listing }: { listing: ListingSummary }) {
-  if (isSafeHttpsUrl(listing.image_url)) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const imageUrl = listing.image_url;
+  if (isSafeHttpsUrl(imageUrl) && imageUrl !== failedUrl) {
     return (
       <img
-        src={listing.image_url}
+        src={imageUrl}
         alt=""
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(imageUrl)}
         className="aspect-[16/10] w-full bg-surface-2 object-cover"
       />
     );
