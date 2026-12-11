@@ -19,13 +19,16 @@ from depazo.application.ports.listing_source import (
     SourceUnavailableError,
 )
 from depazo.application.ports.notifier import NotificationFailedError
+from depazo.application.ports.unit_of_work import UnitOfWork
 from depazo.application.use_cases.alert_matching_listings import AlertMatchingListings
 from depazo.application.use_cases.collect_listings import CollectionReport, CollectListings
 from depazo.application.use_cases.push_new_matches import PushNewMatches, PushReport
 from depazo.application.use_cases.rank_listings import RankedListing, RankingReport, RankListings
 from depazo.application.use_cases.record_listings import RecordingSummary, RecordListings
+from depazo.application.use_cases.retire_unseen_listings import RetireUnseenListings
 from depazo.bootstrap import (
     DATABASE_FAILURES,
+    LISTING_SHELF_LIVES,
     MAX_CAPTURE_MESSAGE_BYTES,
     EmailAlertSettings,
     InvalidCaptureFileError,
@@ -116,6 +119,7 @@ class CollectionOutcome:
     summary: RecordingSummary | None
     alerts: tuple[ListingAlert, ...]
     push_report: PushReport | None = None
+    retired_count: int | None = None
 
 
 @app.command(help="Collect listings from a source and print them.")
@@ -290,6 +294,12 @@ def _collect_and_print(
         _print_table(report)
     if outcome.summary is not None:
         _print_summary(outcome.summary)
+    if outcome.retired_count is not None:
+        typer.secho(
+            f"retired: {outcome.retired_count} listings no longer seen",
+            fg=typer.colors.GREEN,
+            err=True,
+        )
     if alert_plan is not None:
         typer.secho(f"alerted: {len(outcome.alerts)} listings", fg=typer.colors.GREEN, err=True)
     if outcome.push_report is not None:
@@ -333,6 +343,7 @@ async def _collect(
         report = await _collect_only(open_source, pages)
         recorder = RecordListings(open_unit_of_work, lambda: datetime.now(UTC))
         summary = await retry_when_connection_drops(lambda: recorder.execute(report.listings))
+        retired_count = await _retire_unseen(open_unit_of_work, report)
         push_report = None
         if push_settings is not None:
             async with open_push_sender(push_settings) as sender:
@@ -341,7 +352,19 @@ async def _collect(
     if alert_plan is not None:
         async with open_email_notifier(alert_plan.settings) as notifier:
             alerts = await AlertMatchingListings(notifier).execute(summary, alert_plan.profile)
-    return CollectionOutcome(report, summary, alerts, push_report)
+    return CollectionOutcome(report, summary, alerts, push_report, retired_count)
+
+
+async def _retire_unseen(
+    open_unit_of_work: Callable[[], UnitOfWork], report: CollectionReport
+) -> int | None:
+    if report.was_blocked:
+        return None
+    retirer = RetireUnseenListings(
+        open_unit_of_work, lambda: datetime.now(UTC), LISTING_SHELF_LIVES
+    )
+    sources = [listing.source for listing in report.listings]
+    return await retry_when_connection_drops(lambda: retirer.execute(sources))
 
 
 def _print_push_report(push_report: PushReport) -> None:

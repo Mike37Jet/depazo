@@ -1,6 +1,6 @@
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -41,7 +41,9 @@ from depazo.infrastructure.sources.capture.capture_file import (
     InvalidCaptureFileError,
     read_capture_message,
 )
+from depazo.infrastructure.sources.icasas import parser as icasas_parser
 from depazo.infrastructure.sources.icasas import source as icasas
+from depazo.infrastructure.sources.marketplace import parser as marketplace_parser
 from depazo.infrastructure.sources.marketplace import source as marketplace
 from depazo.presentation.api.app import create_app
 from depazo.presentation.api.dependencies import ApiDependencies
@@ -49,10 +51,15 @@ from depazo.presentation.api.rate_limit import InMemoryRateLimiter
 from depazo.presentation.api.settings import ApiSettings
 
 SECONDS_PER_MINUTE = 60.0
+LISTING_SHELF_LIVES: Mapping[str, timedelta] = {
+    icasas_parser.SOURCE_NAME: icasas.SHELF_LIFE,
+    marketplace_parser.SOURCE_NAME: marketplace.SHELF_LIFE,
+}
 JWKS_TIMEOUT_SECONDS = 10.0
 
 __all__ = [
     "DATABASE_FAILURES",
+    "LISTING_SHELF_LIVES",
     "MAX_CAPTURE_MESSAGE_BYTES",
     "CaptureFile",
     "EmailAlertSettings",

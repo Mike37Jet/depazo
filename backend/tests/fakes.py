@@ -17,6 +17,7 @@ class InMemoryListingRepository:
     def __init__(self) -> None:
         self.saved: dict[SourceAndId, tuple[Listing, datetime]] = {}
         self.price_history: list[tuple[Listing, datetime]] = []
+        self.retired: set[SourceAndId] = set()
 
     async def find(self, source: str, external_id: str) -> Listing | None:
         stored = self.saved.get((source, external_id))
@@ -24,12 +25,22 @@ class InMemoryListingRepository:
 
     async def save(self, listing: Listing, seen_at: datetime) -> None:
         self.saved[(listing.source, listing.external_id)] = (listing, seen_at)
+        self.retired.discard((listing.source, listing.external_id))
 
     async def record_price(self, listing: Listing, observed_at: datetime) -> None:
         self.price_history.append((listing, observed_at))
 
     async def list_active(self) -> Sequence[Listing]:
-        return [listing for listing, _ in self.saved.values()]
+        return [listing for key, (listing, _) in self.saved.items() if key not in self.retired]
+
+    async def retire_unseen(self, source: str, seen_before: datetime) -> int:
+        unseen = {
+            key
+            for key, (listing, seen_at) in self.saved.items()
+            if listing.source == source and seen_at < seen_before and key not in self.retired
+        }
+        self.retired |= unseen
+        return len(unseen)
 
 
 class InMemorySearchProfileRepository:

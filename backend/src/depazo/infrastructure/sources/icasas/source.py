@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from datetime import timedelta
 
 from depazo.application.ports.listing_source import SourceLayoutChangedError
 from depazo.domain.listing import Listing
@@ -12,6 +13,7 @@ from depazo.infrastructure.sources.icasas.parser import (
 )
 
 ALLOWED_HOSTS = frozenset({"www.icasas.ec"})
+SHELF_LIFE = timedelta(days=2)
 MIN_INTERVAL_SECONDS = 5.0
 FIRST_PAGE_NUMBER = 1
 

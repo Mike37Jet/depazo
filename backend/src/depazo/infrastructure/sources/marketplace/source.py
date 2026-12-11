@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from urllib.parse import quote
 
 from depazo.application.ports.listing_source import SourceLayoutChangedError
@@ -12,6 +13,7 @@ from depazo.infrastructure.sources.marketplace.parser import (
 )
 
 ALLOWED_HOSTS = frozenset({SITE_HOST})
+SHELF_LIFE = timedelta(days=14)
 MIN_INTERVAL_SECONDS = 10.0
 SHOULD_RESPECT_ROBOTS = False
 NAVIGATION_HEADERS = {

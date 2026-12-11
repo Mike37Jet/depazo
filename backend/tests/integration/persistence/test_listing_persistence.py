@@ -110,3 +110,40 @@ async def test_lists_every_active_listing(session_factory: SessionFactory) -> No
         listings = await unit_of_work.listings.list_active()
 
     assert sorted(listing.external_id for listing in listings) == ["a", "b"]
+
+
+async def test_retires_only_active_listings_of_the_source_seen_before_the_cutoff(
+    session_factory: SessionFactory,
+) -> None:
+    async with SqlAlchemyUnitOfWork(session_factory) as unit_of_work:
+        await unit_of_work.listings.save(
+            a_listing(source="icasas", external_id="gone"), FIRST_SEEN_AT
+        )
+        await unit_of_work.listings.save(a_listing(source="icasas", external_id="listed"), LATER)
+        await unit_of_work.listings.save(
+            a_listing(source="marketplace", external_id="other"), FIRST_SEEN_AT
+        )
+        await unit_of_work.commit()
+
+    async with SqlAlchemyUnitOfWork(session_factory) as unit_of_work:
+        retired_count = await unit_of_work.listings.retire_unseen("icasas", LATER)
+        await unit_of_work.commit()
+    async with SqlAlchemyUnitOfWork(session_factory) as unit_of_work:
+        active = await unit_of_work.listings.list_active()
+
+    assert retired_count == 1
+    assert sorted(listing.external_id for listing in active) == ["listed", "other"]
+
+
+async def test_a_retired_listing_comes_back_when_it_is_seen_again(
+    session_factory: SessionFactory,
+) -> None:
+    async with SqlAlchemyUnitOfWork(session_factory) as unit_of_work:
+        await unit_of_work.listings.save(a_listing(), FIRST_SEEN_AT)
+        await unit_of_work.listings.retire_unseen(a_listing().source, LATER)
+        await unit_of_work.listings.save(a_listing(), LATER)
+        await unit_of_work.commit()
+    async with SqlAlchemyUnitOfWork(session_factory) as unit_of_work:
+        active = await unit_of_work.listings.list_active()
+
+    assert len(active) == 1

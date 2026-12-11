@@ -82,6 +82,7 @@ Se ejecuta cada hora; cada portal corre como un job aislado. **Dónde corre el c
 1. **Fetch:** el adaptador del portal pide los listados de Quito (API oficial si existe; si no, HTML con `httpx`; Playwright solo si es imprescindible).
 2. **Parse + normalize:** convierte cada anuncio a `RawListing`, validado con Pydantic.
 3. **Upsert:** la clave única es `(source, external_id)`. Se detectan anuncios nuevos, cambios de precio y bajas.
+   - **Bajas (implementado):** tras guardar una ejecución que no fue bloqueada, los anuncios activos de cada portal que no se ven desde hace más que su vida útil pasan a `status = 'retired'` y dejan de aparecer en la app. Si vuelven a aparecer, se reactivan. Cada adaptador fija su vida útil según cuánto del inventario recorre: iCasas 2 días (cada ejecución recorre todo el inventario de Quito), Marketplace 14 días (sin sesión solo se ven los más recientes) y el resto 30 días (arriendos.ec y Plusvalía solo muestran lo último publicado). Si una ingesta pierde la conexión con la base, el guardado y la migración se reintentan dos veces (a los 5 y a los 30 s); como cada intento es una transacción, repetirlo no duplica nada.
 4. **Geocode:** solo si faltan coordenadas.
 5. **Dedupe:** agrupa en una `Property` canónica los anuncios del mismo inmueble publicados en distintos portales (distancia < 50 m + m² ±5 % + habitaciones iguales + precio ±10 %).
 6. **Match:** para cada `SearchProfile` activo, aplica un pre-filtro SQL (precio, habitaciones, `ST_Within` de la zona) y luego calcula el puntaje en Python.
