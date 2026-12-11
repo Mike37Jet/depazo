@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from depazo.application.use_cases.record_listings import RecordListings
 from depazo.domain.listing import GeoPoint
+from depazo.domain.listing_reaction import ListingKey
 from depazo.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.builders import a_listing
 
@@ -126,12 +127,12 @@ async def test_retires_only_active_listings_of_the_source_seen_before_the_cutoff
         await unit_of_work.commit()
 
     async with SqlAlchemyUnitOfWork(session_factory) as unit_of_work:
-        retired_count = await unit_of_work.listings.retire_unseen("icasas", LATER)
+        retired_keys = await unit_of_work.listings.retire_unseen("icasas", LATER)
         await unit_of_work.commit()
     async with SqlAlchemyUnitOfWork(session_factory) as unit_of_work:
         active = await unit_of_work.listings.list_active()
 
-    assert retired_count == 1
+    assert retired_keys == [ListingKey(source="icasas", external_id="gone")]
     assert sorted(listing.external_id for listing in active) == ["listed", "other"]
 
 

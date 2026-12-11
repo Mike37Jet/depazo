@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Protocol
 
 from depazo.domain.listing import Listing
+from depazo.domain.listing_reaction import ListingKey
 
 
 class ListingRepository(Protocol):
@@ -14,4 +15,4 @@ class ListingRepository(Protocol):
 
     async def list_active(self) -> Sequence[Listing]: ...
 
-    async def retire_unseen(self, source: str, seen_before: datetime) -> int: ...
+    async def retire_unseen(self, source: str, seen_before: datetime) -> Sequence[ListingKey]: ...

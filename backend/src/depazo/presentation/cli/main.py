@@ -19,21 +19,29 @@ from depazo.application.ports.listing_source import (
     SourceUnavailableError,
 )
 from depazo.application.ports.notifier import NotificationFailedError
+from depazo.application.ports.photo_store import PhotoStore, PhotoStoreError
 from depazo.application.ports.unit_of_work import UnitOfWork
 from depazo.application.use_cases.alert_matching_listings import AlertMatchingListings
 from depazo.application.use_cases.collect_listings import CollectionReport, CollectListings
+from depazo.application.use_cases.keep_listing_photos import KeepListingPhotos, KeptPhotosReport
+from depazo.application.use_cases.prune_listing_photos import PruneListingPhotos
 from depazo.application.use_cases.push_new_matches import PushNewMatches, PushReport
 from depazo.application.use_cases.rank_listings import RankedListing, RankingReport, RankListings
 from depazo.application.use_cases.record_listings import RecordingSummary, RecordListings
-from depazo.application.use_cases.retire_unseen_listings import RetireUnseenListings
+from depazo.application.use_cases.retire_unseen_listings import (
+    RetirementReport,
+    RetireUnseenListings,
+)
 from depazo.bootstrap import (
     DATABASE_FAILURES,
     LISTING_SHELF_LIVES,
     MAX_CAPTURE_MESSAGE_BYTES,
+    SOURCES_WITH_EXPIRING_PHOTOS,
     EmailAlertSettings,
     InvalidCaptureFileError,
     InvalidProfileFileError,
     NotificationsNotConfiguredError,
+    PhotoStoreNotConfiguredError,
     PushNotConfiguredError,
     UnknownSourceError,
     email_alert_settings_from_environment,
@@ -42,6 +50,8 @@ from depazo.bootstrap import (
     open_capture_message_source,
     open_email_notifier,
     open_listing_source,
+    open_optional_photo_store,
+    open_photo_store,
     open_push_sender,
     open_unit_of_work_factory,
     read_capture_message,
@@ -119,7 +129,8 @@ class CollectionOutcome:
     summary: RecordingSummary | None
     alerts: tuple[ListingAlert, ...]
     push_report: PushReport | None = None
-    retired_count: int | None = None
+    retirement: RetirementReport | None = None
+    kept_photos: KeptPhotosReport | None = None
 
 
 @app.command(help="Collect listings from a source and print them.")
@@ -137,6 +148,25 @@ def ingest(  # noqa: PLR0913, PLR0917
         output,
         DeliveryRequest(save, alert_profile, notify_users),
     )
+
+
+@app.command(name="prune-photos", help="Delete kept photos of listings that are not active.")
+def prune_photos() -> None:
+    try:
+        pruned_count = asyncio.run(_prune_photos())
+    except (PhotoStoreNotConfiguredError, PhotoStoreError) as error:
+        typer.secho(str(error), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from error
+    except DATABASE_FAILURES as error:
+        typer.secho(str(error), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from error
+    typer.secho(f"pruned: {pruned_count} photos", fg=typer.colors.GREEN, err=True)
+
+
+async def _prune_photos() -> int:
+    async with open_unit_of_work_factory() as open_unit_of_work, open_photo_store() as photo_store:
+        pruner = PruneListingPhotos(open_unit_of_work, photo_store, SOURCES_WITH_EXPIRING_PHOTOS)
+        return await retry_when_connection_drops(pruner.execute)
 
 
 @app.command(name="import", help="Import listings captured with the browser extension.")
@@ -191,6 +221,7 @@ def _reply_to_capture_message(stream: BinaryIO, should_notify_users: bool) -> di
     if outcome.summary is None:
         return UNAVAILABLE_REPLY
     _print_summary(outcome.summary)
+    _print_photo_and_retirement_reports(outcome)
     if outcome.push_report is not None:
         _print_push_report(outcome.push_report)
     return {
@@ -294,12 +325,7 @@ def _collect_and_print(
         _print_table(report)
     if outcome.summary is not None:
         _print_summary(outcome.summary)
-    if outcome.retired_count is not None:
-        typer.secho(
-            f"retired: {outcome.retired_count} listings no longer seen",
-            fg=typer.colors.GREEN,
-            err=True,
-        )
+    _print_photo_and_retirement_reports(outcome)
     if alert_plan is not None:
         typer.secho(f"alerted: {len(outcome.alerts)} listings", fg=typer.colors.GREEN, err=True)
     if outcome.push_report is not None:
@@ -339,11 +365,16 @@ async def _collect(
 ) -> CollectionOutcome:
     if not should_save:
         return CollectionOutcome(await _collect_only(open_source, pages), None, ())
-    async with open_unit_of_work_factory() as open_unit_of_work:
+    async with (
+        open_unit_of_work_factory() as open_unit_of_work,
+        open_optional_photo_store() as photo_store,
+    ):
         report = await _collect_only(open_source, pages)
+        kept_photos = await _keep_photos(open_unit_of_work, photo_store, report)
+        listings = kept_photos.listings if kept_photos is not None else report.listings
         recorder = RecordListings(open_unit_of_work, lambda: datetime.now(UTC))
-        summary = await retry_when_connection_drops(lambda: recorder.execute(report.listings))
-        retired_count = await _retire_unseen(open_unit_of_work, report)
+        summary = await retry_when_connection_drops(lambda: recorder.execute(listings))
+        retirement = await _retire_unseen(open_unit_of_work, photo_store, report)
         push_report = None
         if push_settings is not None:
             async with open_push_sender(push_settings) as sender:
@@ -352,19 +383,54 @@ async def _collect(
     if alert_plan is not None:
         async with open_email_notifier(alert_plan.settings) as notifier:
             alerts = await AlertMatchingListings(notifier).execute(summary, alert_plan.profile)
-    return CollectionOutcome(report, summary, alerts, push_report, retired_count)
+    return CollectionOutcome(report, summary, alerts, push_report, retirement, kept_photos)
+
+
+async def _keep_photos(
+    open_unit_of_work: Callable[[], UnitOfWork],
+    photo_store: PhotoStore | None,
+    report: CollectionReport,
+) -> KeptPhotosReport | None:
+    if photo_store is None:
+        return None
+    keeper = KeepListingPhotos(open_unit_of_work, photo_store, SOURCES_WITH_EXPIRING_PHOTOS)
+    return await retry_when_connection_drops(lambda: keeper.execute(report.listings))
 
 
 async def _retire_unseen(
-    open_unit_of_work: Callable[[], UnitOfWork], report: CollectionReport
-) -> int | None:
+    open_unit_of_work: Callable[[], UnitOfWork],
+    photo_store: PhotoStore | None,
+    report: CollectionReport,
+) -> RetirementReport | None:
     if report.was_blocked:
         return None
     retirer = RetireUnseenListings(
-        open_unit_of_work, lambda: datetime.now(UTC), LISTING_SHELF_LIVES
+        open_unit_of_work, lambda: datetime.now(UTC), LISTING_SHELF_LIVES, photo_store
     )
     sources = [listing.source for listing in report.listings]
     return await retry_when_connection_drops(lambda: retirer.execute(sources))
+
+
+def _print_photo_and_retirement_reports(outcome: CollectionOutcome) -> None:
+    if outcome.kept_photos is not None:
+        typer.secho(
+            f"photos: {outcome.kept_photos.copied_count} kept, "
+            f"{outcome.kept_photos.failed_count} failed",
+            fg=typer.colors.GREEN,
+            err=True,
+        )
+    if outcome.retirement is not None:
+        typer.secho(
+            f"retired: {outcome.retirement.retired_count} listings no longer seen",
+            fg=typer.colors.GREEN,
+            err=True,
+        )
+        if outcome.retirement.are_photos_left_for_pruning:
+            typer.secho(
+                "their photos could not be deleted; prune-photos will remove them",
+                fg=typer.colors.YELLOW,
+                err=True,
+            )
 
 
 def _print_push_report(push_report: PushReport) -> None:

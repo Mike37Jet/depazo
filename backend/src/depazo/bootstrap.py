@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from depazo.application.ports.listing_source import ListingSource
 from depazo.application.ports.notifier import Notifier
+from depazo.application.ports.photo_store import PhotoStore
 from depazo.application.ports.push_sender import PushSender
 from depazo.application.ports.unit_of_work import UnitOfWork
 from depazo.infrastructure.auth.supabase_jwt_verifier import SupabaseJwtVerifier
@@ -31,6 +33,11 @@ from depazo.infrastructure.persistence.database import (
     database_url_from_environment,
 )
 from depazo.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from depazo.infrastructure.photos.supabase_photo_store import (
+    PhotoStoreNotConfiguredError,
+    SupabasePhotoStore,
+    photo_store_settings_from_environment,
+)
 from depazo.infrastructure.profiles.profile_file import InvalidProfileFileError, load_search_profile
 from depazo.infrastructure.sources.arriendos_ec import source as arriendos_ec
 from depazo.infrastructure.sources.capture.capture_file import (
@@ -55,17 +62,24 @@ LISTING_SHELF_LIVES: Mapping[str, timedelta] = {
     icasas_parser.SOURCE_NAME: icasas.SHELF_LIFE,
     marketplace_parser.SOURCE_NAME: marketplace.SHELF_LIFE,
 }
+EXPIRING_PHOTO_HOSTS: Mapping[str, str] = {
+    marketplace_parser.SOURCE_NAME: marketplace_parser.IMAGE_HOST_SUFFIX,
+}
+SOURCES_WITH_EXPIRING_PHOTOS = frozenset(EXPIRING_PHOTO_HOSTS)
+PHOTO_STORE_KEY_VARIABLE = "DEPAZO_SUPABASE_SECRET_KEY"
 JWKS_TIMEOUT_SECONDS = 10.0
 
 __all__ = [
     "DATABASE_FAILURES",
     "LISTING_SHELF_LIVES",
     "MAX_CAPTURE_MESSAGE_BYTES",
+    "SOURCES_WITH_EXPIRING_PHOTOS",
     "CaptureFile",
     "EmailAlertSettings",
     "InvalidCaptureFileError",
     "InvalidProfileFileError",
     "NotificationsNotConfiguredError",
+    "PhotoStoreNotConfiguredError",
     "PushNotConfiguredError",
     "UnknownSourceError",
     "create_api_app",
@@ -75,6 +89,8 @@ __all__ = [
     "open_capture_message_source",
     "open_email_notifier",
     "open_listing_source",
+    "open_optional_photo_store",
+    "open_photo_store",
     "open_push_sender",
     "open_unit_of_work_factory",
     "read_capture_message",
@@ -145,6 +161,22 @@ async def open_unit_of_work_factory() -> AsyncIterator[Callable[[], UnitOfWork]]
         yield lambda: SqlAlchemyUnitOfWork(session_factory)
     finally:
         await engine.dispose()
+
+
+@asynccontextmanager
+async def open_photo_store() -> AsyncIterator[PhotoStore]:
+    settings = photo_store_settings_from_environment()
+    async with SupabasePhotoStore(settings, EXPIRING_PHOTO_HOSTS) as photo_store:
+        yield photo_store
+
+
+@asynccontextmanager
+async def open_optional_photo_store() -> AsyncIterator[PhotoStore | None]:
+    if not os.environ.get(PHOTO_STORE_KEY_VARIABLE):
+        yield None
+        return
+    async with open_photo_store() as photo_store:
+        yield photo_store
 
 
 @asynccontextmanager

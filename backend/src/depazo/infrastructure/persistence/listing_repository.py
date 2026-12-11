@@ -5,6 +5,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from depazo.domain.listing import GeoPoint, Listing
+from depazo.domain.listing_reaction import ListingKey
 from depazo.infrastructure.persistence.models import ListingPriceRecord, ListingRecord
 
 ACTIVE_STATUS = "active"
@@ -52,7 +53,7 @@ class SqlAlchemyListingRepository:
         records = await self._session.scalars(statement)
         return [_to_listing(record) for record in records]
 
-    async def retire_unseen(self, source: str, seen_before: datetime) -> int:
+    async def retire_unseen(self, source: str, seen_before: datetime) -> Sequence[ListingKey]:
         statement = (
             update(ListingRecord)
             .where(
@@ -61,10 +62,10 @@ class SqlAlchemyListingRepository:
                 ListingRecord.last_seen_at < seen_before,
             )
             .values(status=RETIRED_STATUS)
-            .returning(ListingRecord.id)
+            .returning(ListingRecord.external_id)
         )
         retired_ids = await self._session.scalars(statement)
-        return len(retired_ids.all())
+        return [ListingKey(source=source, external_id=external_id) for external_id in retired_ids]
 
     async def _find_record(self, source: str, external_id: str) -> ListingRecord | None:
         statement = select(ListingRecord).where(

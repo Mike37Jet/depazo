@@ -4,6 +4,7 @@ from typing import Self
 from uuid import UUID
 
 from depazo.application.dto.listing_alert import ListingAlert
+from depazo.application.ports.photo_store import PhotoStoreError
 from depazo.application.ports.push_sender import PushDelivery, PushMessage
 from depazo.domain.listing import Listing
 from depazo.domain.listing_reaction import ListingKey, Reaction
@@ -33,14 +34,47 @@ class InMemoryListingRepository:
     async def list_active(self) -> Sequence[Listing]:
         return [listing for key, (listing, _) in self.saved.items() if key not in self.retired]
 
-    async def retire_unseen(self, source: str, seen_before: datetime) -> int:
-        unseen = {
+    async def retire_unseen(self, source: str, seen_before: datetime) -> Sequence[ListingKey]:
+        unseen = sorted(
             key
             for key, (listing, seen_at) in self.saved.items()
             if listing.source == source and seen_at < seen_before and key not in self.retired
-        }
-        self.retired |= unseen
-        return len(unseen)
+        )
+        self.retired |= set(unseen)
+        return [ListingKey(source=source, external_id=external_id) for _, external_id in unseen]
+
+
+class InMemoryPhotoStore:
+    def __init__(
+        self,
+        stored: set[ListingKey] | None = None,
+        is_down: bool = False,
+        unreadable_urls: frozenset[str] = frozenset(),
+    ) -> None:
+        self.stored = stored if stored is not None else set()
+        self.downloaded_urls: list[str] = []
+        self._is_down = is_down
+        self._unreadable_urls = unreadable_urls
+
+    def stored_url(self, key: ListingKey) -> str:
+        return f"https://storage.example.com/{key.source}/{key.external_id}.webp"
+
+    async def keep(self, key: ListingKey, source_url: str) -> str:
+        if self._is_down or source_url in self._unreadable_urls:
+            raise PhotoStoreError("photo store is down")
+        self.downloaded_urls.append(source_url)
+        self.stored.add(key)
+        return self.stored_url(key)
+
+    async def discard(self, keys: Sequence[ListingKey]) -> None:
+        if self._is_down:
+            raise PhotoStoreError("photo store is down")
+        self.stored -= set(keys)
+
+    async def stored_keys(self, source: str) -> Sequence[ListingKey]:
+        return sorted(
+            (key for key in self.stored if key.source == source), key=lambda key: key.external_id
+        )
 
 
 class InMemorySearchProfileRepository:

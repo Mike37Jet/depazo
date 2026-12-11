@@ -9,6 +9,7 @@ max_lock_wait_seconds=900
 max_database_wait_seconds=60
 source_stopped_exit_code=3
 minutes_paused_after_a_block=1440
+minutes_between_photo_prunes=1440
 
 if [[ "${DEPAZO_INGEST_LOCK_HELD:-}" != "1" ]]; then
   DEPAZO_INGEST_LOCK_HELD=1 exec /usr/bin/lockf -t "$max_lock_wait_seconds" "$lock_file" \
@@ -79,6 +80,21 @@ ingest_source() {
   fi
 }
 
+prune_photos_daily() {
+  local prune_marker="$config_directory/last-photo-prune"
+  if [[ -z "${DEPAZO_SUPABASE_SECRET_KEY:-}" ]]; then
+    return
+  fi
+  if [[ -n "$(find "$prune_marker" -mmin "-$minutes_between_photo_prunes" 2>/dev/null)" ]]; then
+    return
+  fi
+  if uv run --quiet depazo prune-photos; then
+    touch "$prune_marker"
+  else
+    log "could not prune kept photos; will retry on the next run"
+  fi
+}
+
 run_ingest() {
   cd "$repository_root/backend"
   uv run --quiet alembic upgrade head
@@ -97,6 +113,7 @@ run_ingest() {
   for source_name in ${DEPAZO_SCHEDULED_SOURCES:-icasas arriendos_ec marketplace}; do
     ingest_source "$source_name" ${alert_options[@]+"${alert_options[@]}"}
   done
+  prune_photos_daily
 }
 
 log "scheduled ingest started"

@@ -109,6 +109,7 @@ La CSP se ajusta cuando se elija el proveedor de mapas. Se valida con securityhe
 | Secreto | Dónde vive | Quién lo usa |
 |---|---|---|
 | `DEPAZO_DATABASE_URL`, clave de servicio de Supabase | Variables de entorno cifradas del proyecto de la API en Vercel; en la Mac, `~/.config/depazo/env` (permisos `600`) | API, ingesta y host nativo de captura |
+| `DEPAZO_SUPABASE_SECRET_KEY` (copias de fotos, ADR 0022) | **Solo** en la Mac, en `~/.config/depazo/env` (permisos `600`); nunca en Vercel ni en `VITE_*` | Ingesta y host nativo de captura (suben y borran fotos en Storage) |
 | Claves VAPID (privada) | Ídem | Ingesta y host nativo de captura (notificaciones) |
 | `RESEND_API_KEY` | Ídem | Ingesta |
 | `SENTRY_DSN` | Ídem (el del frontend es público por diseño) | Todos |
