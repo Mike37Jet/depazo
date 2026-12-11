@@ -1,6 +1,7 @@
 const SOURCE_NAMES: Record<string, string> = {
   icasas: "iCasas",
   arriendos_ec: "arriendos.ec",
+  remax: "REMAX",
   plusvalia: "Plusvalía",
   marketplace: "Facebook Marketplace",
   mercadolibre: "Mercado Libre",

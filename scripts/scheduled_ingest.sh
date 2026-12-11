@@ -110,7 +110,7 @@ run_ingest() {
     log "push notifications disabled: DEPAZO_VAPID_PRIVATE_KEY is empty"
   fi
   local source_name
-  for source_name in ${DEPAZO_SCHEDULED_SOURCES:-icasas arriendos_ec marketplace}; do
+  for source_name in ${DEPAZO_SCHEDULED_SOURCES:-icasas arriendos_ec remax marketplace}; do
     ingest_source "$source_name" ${alert_options[@]+"${alert_options[@]}"}
   done
   prune_photos_daily

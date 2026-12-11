@@ -11,6 +11,11 @@ def icasas_page_html() -> str:
 
 
 @pytest.fixture
+def remax_page_html() -> str:
+    return (FIXTURES_DIRECTORY / "remax" / "rent_page.html").read_text(encoding="utf-8")
+
+
+@pytest.fixture
 def browser_capture_path() -> Path:
     return FIXTURES_DIRECTORY / "capture" / "browser_capture.json"
 

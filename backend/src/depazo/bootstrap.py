@@ -52,6 +52,8 @@ from depazo.infrastructure.sources.icasas import parser as icasas_parser
 from depazo.infrastructure.sources.icasas import source as icasas
 from depazo.infrastructure.sources.marketplace import parser as marketplace_parser
 from depazo.infrastructure.sources.marketplace import source as marketplace
+from depazo.infrastructure.sources.remax import parser as remax_parser
+from depazo.infrastructure.sources.remax import source as remax
 from depazo.presentation.api.app import create_app
 from depazo.presentation.api.dependencies import ApiDependencies
 from depazo.presentation.api.rate_limit import InMemoryRateLimiter
@@ -61,6 +63,7 @@ SECONDS_PER_MINUTE = 60.0
 LISTING_SHELF_LIVES: Mapping[str, timedelta] = {
     icasas_parser.SOURCE_NAME: icasas.SHELF_LIFE,
     marketplace_parser.SOURCE_NAME: marketplace.SHELF_LIFE,
+    remax_parser.SOURCE_NAME: remax.SHELF_LIFE,
 }
 EXPIRING_PHOTO_HOSTS: Mapping[str, str] = {
     marketplace_parser.SOURCE_NAME: marketplace_parser.IMAGE_HOST_SUFFIX,
@@ -127,10 +130,17 @@ async def _marketplace_source() -> AsyncIterator[ListingSource]:
         yield marketplace.MarketplaceListingSource(client)
 
 
+@asynccontextmanager
+async def _remax_source() -> AsyncIterator[ListingSource]:
+    async with PoliteHttpClient(remax.ALLOWED_HOSTS, remax.MIN_INTERVAL_SECONDS) as client:
+        yield remax.RemaxListingSource(client)
+
+
 SOURCE_FACTORIES: dict[str, Callable[[], AbstractAsyncContextManager[ListingSource]]] = {
     "icasas": _icasas_source,
     "arriendos_ec": _arriendos_ec_source,
     "marketplace": _marketplace_source,
+    "remax": _remax_source,
 }
 
 
